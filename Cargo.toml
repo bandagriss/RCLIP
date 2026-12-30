@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/copyr-core",
+    "crates/copyr-daemon",
+    "crates/copyr-ui",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true

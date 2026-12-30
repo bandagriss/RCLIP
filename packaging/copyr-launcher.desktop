@@ -1,0 +1,8 @@
+[desktop entry]
+Type=Application
+Name=CopyR (show history)
+Comment=Mostrar historial de portapapeles
+Exec=copyr
+Icon=copyr
+Terminal=false
+Categories=Utility;

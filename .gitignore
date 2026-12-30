@@ -1,0 +1,19 @@
+# Rust
+/target/
+**/*.rs.bk
+*.rlib
+*.profraw
+*.profdata
+
+# Logs y datos locales
+*.log
+.env
+.env.*
+
+# SO / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+/dist/

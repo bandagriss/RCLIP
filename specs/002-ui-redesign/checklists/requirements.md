@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Rediseño integral de la interfaz de Copyr
+# Specification Quality Checklist: Rediseño integral de la interfaz de Rclip
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-30

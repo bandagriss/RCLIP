@@ -1,7 +1,7 @@
-# Research — Rediseño UI CopyR (002-ui-redesign)
+# Research — Rediseño UI RClip (002-ui-redesign)
 
 Phase 0 output. Todas las decisiones técnicas verificadas contra iced 0.14.0
-(fuentes del crate en `~/.cargo/registry`) y el código actual de `copyr-ui`.
+(fuentes del crate en `~/.cargo/registry`) y el código actual de `rclip-ui`.
 
 ## D1 — Framework gráfico
 
@@ -16,7 +16,7 @@ de spec y por coste de migración.
 
 ## D2 — Sistema de diseño (tokens)
 
-**Decision**: Nuevo módulo `crates/copyr-ui/src/theme.rs` con constantes
+**Decision**: Nuevo módulo `crates/rclip-ui/src/theme.rs` con constantes
 públicas: paleta (`BG`, `SURFACE`, `SURFACE_2`, `PRIMARY`, `SECONDARY`,
 `TEXT`, `TEXT_DIM`, `BORDER`, `SUCCESS`, `WARNING`, `DANGER`), familia de
 fuentes (`FONT_UI`, `FONT_MONO` como `iced::Font`), escala de espaciado
@@ -30,7 +30,7 @@ constantes es el patrón idiomático.
 ## D3 — Tipografías Inter + JetBrains Mono
 
 **Decision**: Descargar los TTF/OTF estáticos (licencia SIL OFL 1.1) a
-`crates/copyr-ui/assets/fonts/` y cargarlos con
+`crates/rclip-ui/assets/fonts/` y cargarlos con
 `iced::application(...).font(include_bytes!(...))` (API verificada:
 `Application::font` en `iced-0.14.0/src/application.rs:245`). Referenciarlos
 con `Font::with_name("Inter")` y `Font::with_name("JetBrains Mono")` +
@@ -48,7 +48,7 @@ son más seguros. Depender de fuentes del sistema — viola FR-017.
 
 ## D4 — Clasificación heurística (categorías Código/URL)
 
-**Decision**: Nuevo módulo `copyr-core/src/classify.rs` con
+**Decision**: Nuevo módulo `rclip-core/src/classify.rs` con
 `pub enum ContentKind { Text, Code, Url }` y
 `pub fn classify(item: &ItemSummary) -> ContentKind`. Reglas ligeras:
 
@@ -64,7 +64,7 @@ por ítem por rebuild, O(n) trivial) — no se persiste en SQLite (spec:
 "sin persistir nuevos campos"). La UI filtra por `ContentKind` además del
 `item_type`.
 
-**Rationale**: FR-006 (clarificación Q2). Ponerlo en `copyr-core` permite
+**Rationale**: FR-006 (clarificación Q2). Ponerlo en `rclip-core` permite
 tests unitarios y lo reutiliza cualquier consumidor; el cálculo es puro y
 barato (10k ítems ≈ sub-ms con regex simple/manual, sin crate regex nuevo
 — implementar con `str` methods para no añadir dependencias; evaluar
@@ -77,11 +77,11 @@ matching manual primero (constitución: sin dependencias innecesarias).
 
 ## D5 — Estructura de la UI
 
-**Decision**: Reorganizar `crates/copyr-ui/src/main.rs` (hoy 1372 líneas
+**Decision**: Reorganizar `crates/rclip-ui/src/main.rs` (hoy 1372 líneas
 monolíticas) en módulos `src/ui/`:
 
 ```text
-crates/copyr-ui/src/
+crates/rclip-ui/src/
 ├── main.rs          # App, update, mensajes IPC, wiring iced
 ├── ipc.rs           # (sin cambios)
 ├── theme.rs         # tokens de diseño (D2)

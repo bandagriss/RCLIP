@@ -1,9 +1,0 @@
-[desktop entry]
-Type=Application
-Name=CopyR
-Comment=Gestor de portapapeles ultrarrápido
-Exec=copyr-daemon --daemon
-Icon=copyr
-Terminal=false
-Categories=Utility;
-StartupNotify=false

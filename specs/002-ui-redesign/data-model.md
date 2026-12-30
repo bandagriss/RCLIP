@@ -1,4 +1,4 @@
-# Data Model — Rediseño UI CopyR (002-ui-redesign)
+# Data Model — Rediseño UI RClip (002-ui-redesign)
 
 Sin cambios en SQLite ni en el protocolo IPC. Este documento define las
 entidades **derivadas y de presentación** que introduce el rediseño.
@@ -15,7 +15,7 @@ Clasificación en lectura de un ítem de texto para las categorías Código/URL
 
 | Campo | Tipo | Reglas |
 |-------|------|--------|
-| `kind` | enum | `Text` \| `Code` \| `Url` — calculado por `copyr_core::classify::classify()` |
+| `kind` | enum | `Text` \| `Code` \| `Url` — calculado por `rclip_core::classify::classify()` |
 | origen | — | solo aplica a `item_type='text'`; imagen/archivos tienen kind propio |
 
 **Reglas de clasificación** (heurística ligera, sin regex crate si es

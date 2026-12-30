@@ -1,4 +1,4 @@
-# Specification Quality Checklist: CopyR MVP - Fase 1
+# Specification Quality Checklist: RClip MVP - Fase 1
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-29

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/copyr-core",
-    "crates/copyr-daemon",
-    "crates/copyr-ui",
+    "crates/rclip-core",
+    "crates/rclip-daemon",
+    "crates/rclip-ui",
 ]
 
 [workspace.package]

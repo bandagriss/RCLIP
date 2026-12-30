@@ -1,4 +1,4 @@
-# Feature Specification: CopyR MVP - Fase 1
+# Feature Specification: RClip MVP - Fase 1
 
 **Feature Branch**: `001-clipboard-mvp`
 
@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Especificación Funcional: CopyR (MVP - Fase 1) — gestor de portapapeles multiplataforma en Linux Mint (X11/Cinnamon) con daemon de captura, ventana flotante y búsqueda difusa."
+**Input**: User description: "Especificación Funcional: RClip (MVP - Fase 1) — gestor de portapapeles multiplataforma en Linux Mint (X11/Cinnamon) con daemon de captura, ventana flotante y búsqueda difusa."
 
 ## Clarifications
 
@@ -14,15 +14,15 @@
 
 - Q: ¿"Fijar" (pin) debe ser una acción separada de "marcar como favorito" (`Ctrl + D`)? → A: Sí, Pin es una acción separada (tecla propuesta `Ctrl + Shift + D`); los favoritos se vinculan a la pestaña Favoritos, los pins solo protegen de la limpieza automática.
 - Q: ¿Cómo debe protegerse el historial de portapapeles almacenado en disco? → A: Almacenamiento en texto plano local en el MVP; el riesgo se documenta y el cifrado en reposo queda como mejora futura.
-- Q: ¿Debe `copyr-daemon` iniciarse automáticamente al iniciar sesión? → A: Sí, autostart habilitado por defecto tras la instalación mediante entrada de escritorio, desactivable desde los ajustes del entorno de escritorio.
-- Q: ¿Qué nivel mínimo de observabilidad debe tener CopyR? → A: Log estructurado a archivo local con rotación y niveles debug/info/warn/error. Además: el MVP debe funcionar en cualquier distribución Linux (no solo Linux Mint); Mint/X11-Cinnamon es el entorno de referencia, no una restricción.
+- Q: ¿Debe `rclip-daemon` iniciarse automáticamente al iniciar sesión? → A: Sí, autostart habilitado por defecto tras la instalación mediante entrada de escritorio, desactivable desde los ajustes del entorno de escritorio.
+- Q: ¿Qué nivel mínimo de observabilidad debe tener RClip? → A: Log estructurado a archivo local con rotación y niveles debug/info/warn/error. Además: el MVP debe funcionar en cualquier distribución Linux (no solo Linux Mint); Mint/X11-Cinnamon es el entorno de referencia, no una restricción.
 - Q: ¿Cómo puede el usuario eliminar permanentemente un elemento del historial? → A: `Supr`/`Delete` elimina el ítem seleccionado tras confirmación inline, con opción de deshacer brevemente.
 
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Captura Automática en Segundo Plano (Priority: P1)
 
-Como usuario, quiero que CopyR guarde automáticamente todo el texto e imágenes que copio sin ralentizar mi sistema.
+Como usuario, quiero que RClip guarde automáticamente todo el texto e imágenes que copio sin ralentizar mi sistema.
 
 **Why this priority**: Sin captura persistente no existe historial que organizar ni recuperar; es la base de todo el producto y la razón de ser del daemon.
 
@@ -40,7 +40,7 @@ Como usuario, quiero que CopyR guarde automáticamente todo el texto e imágenes
 
 ### User Story 2 - Invocación Global y Ventana Flotante (Priority: P1)
 
-Como usuario, quiero abrir CopyR desde cualquier aplicación usando un atajo global y ver mis elementos al instante.
+Como usuario, quiero abrir RClip desde cualquier aplicación usando un atajo global y ver mis elementos al instante.
 
 **Why this priority**: Es el punto de contacto del usuario con el historial; sin invocación rápida no hay valor percibido, aunque la captura ya funcione.
 
@@ -51,7 +51,7 @@ Como usuario, quiero abrir CopyR desde cualquier aplicación usando un atajo glo
 1. **Given** cualquier aplicación activa, **When** el usuario presiona `Ctrl + Alt + V`, **Then** se despliega la ventana flotante centrada en el monitor activo sin decoraciones de ventana estándar.
 2. **Given** la ventana recién abierta, **When** se renderiza el historial, **Then** los resultados aparecen en menos de 16 ms.
 3. **Given** la ventana abierta, **When** el usuario presiona `Esc`, **Then** la ventana se cierra/oculta inmediatamente y el foco regresa a la aplicación anterior.
-4. **Given** el daemon detenido, **When** el usuario invoca CopyR, **Then** la UI lo inicia automáticamente en segundo plano o muestra un aviso claro sin cerrarse abruptamente.
+4. **Given** el daemon detenido, **When** el usuario invoca RClip, **Then** la UI lo inicia automáticamente en segundo plano o muestra un aviso claro sin cerrarse abruptamente.
 
 ---
 
@@ -99,7 +99,7 @@ Como usuario, quiero organizar mi historial en pestañas y marcar elementos clav
 
 **Acceptance Scenarios**:
 
-1. **Given** la primera ejecución, **When** se abre CopyR, **Then** existen las pestañas `General` y `Favoritos`.
+1. **Given** la primera ejecución, **When** se abre RClip, **Then** existen las pestañas `General` y `Favoritos`.
 2. **Given** cualquier pestaña, **When** el usuario presiona `Tab` o `Shift + Tab`, **Then** avanza/retrocede de pestaña conservando el término de búsqueda.
 3. **Given** un elemento seleccionado no favorito, **When** el usuario presiona `Ctrl + D`, **Then** se marca como favorito con indicador visual, se vincula a `Favoritos` y queda protegido contra la limpieza automática.
 4. **Given** un elemento favorito, **When** el usuario presiona `Ctrl + D`, **Then** se desmarca y se remueve de `Favoritos`.
@@ -129,7 +129,7 @@ Como usuario, quiero añadir una nota descriptiva o etiquetas a un ítem para id
 
 ### Edge Cases
 
-- Daemon detenido: el comando/entrada `copyr` lo inicia en segundo plano y despliega la UI sin cerrarse abruptamente (el atajo `Ctrl+Alt+V` no existe mientras el daemon está detenido — ver FR-038).
+- Daemon detenido: el comando/entrada `rclip` lo inicia en segundo plano y despliega la UI sin cerrarse abruptamente (el atajo `Ctrl+Shift+V` no existe mientras el daemon está detenido — ver FR-038).
 - Contenido vacío o solo espacios en blanco: ignorado por el daemon.
 - Fallo en la simulación de auto-pegado: el contenido permanece en el portapapeles para pegado manual.
 - Imagen que excede el límite de tamaño (15 MB por defecto, configurable): ignorada sin error visible.
@@ -172,14 +172,14 @@ Como usuario, quiero añadir una nota descriptiva o etiquetas a un ítem para id
 - **FR-028**: La vista previa de imagen MUST mostrar miniatura en caché con dimensiones en píxeles y peso del archivo.
 - **FR-029**: El daemon MUST consumir menos de 15 MB de RAM en reposo (constitución).
 - **FR-030**: El motor de búsqueda MUST filtrar 10,000 elementos de texto en menos de 5 ms (benchmark obligatorio).
-- **FR-031**: Si el daemon no está corriendo al invocar CopyR (vía launcher `copyr`, FR-038), el sistema MUST iniciarlo automáticamente en segundo plano y mostrar un aviso claro en la UI si el arranque falla, sin cerrarse abruptamente.
+- **FR-031**: Si el daemon no está corriendo al invocar RClip (vía launcher `rclip`, FR-038), el sistema MUST iniciarlo automáticamente en segundo plano y mostrar un aviso claro en la UI si el arranque falla, sin cerrarse abruptamente.
 - **FR-032**: El historial MUST almacenarse localmente en el equipo del usuario; en el MVP no se requiere cifrado en reposo (riesgo documentado; mejora futura).
-- **FR-033**: El sistema MUST registrar `copyr-daemon` para inicio automático al iniciar sesión (entrada de escritorio), desactivable por el usuario desde los ajustes del entorno de escritorio.
+- **FR-033**: El sistema MUST registrar `rclip-daemon` para inicio automático al iniciar sesión (entrada de escritorio), desactivable por el usuario desde los ajustes del entorno de escritorio.
 - **FR-034**: El sistema MUST escribir logs estructurados a un archivo local con rotación, soportando niveles debug/info/warn/error, para diagnosticar fallos del daemon y la UI.
 - **FR-035**: El MVP MUST funcionar en cualquier distribución Linux con X11; Linux Mint (X11/Cinnamon) es el entorno de referencia de pruebas, no una restricción de compatibilidad.
 - **FR-036**: `Supr`/`Delete` MUST eliminar permanentemente el ítem seleccionado tras una confirmación inline, ofreciendo deshacer durante 5 segundos; el borrado MUST incluir sus datos asociados (nota, etiquetas, blob de imagen si existe).
 - **FR-037**: `Ctrl + M` MUST abrir un selector de pestañas para asignar el ítem seleccionado a una pestaña personalizada, creando el vínculo en `item_tabs` sin eliminar la pertenencia a su pestaña actual.
-- **FR-038**: El sistema MUST proveer un comando de lanzamiento (`copyr`) y/o entrada de escritorio que, si el daemon no está corriendo, lo inicie y despliegue la UI — cubriendo el caso de daemon detenido ya que el atajo global `Ctrl+Alt+V` solo existe mientras el daemon vive.
+- **FR-038**: El sistema MUST proveer un comando de lanzamiento (`rclip`) y/o entrada de escritorio que, si el daemon no está corriendo, lo inicie y despliegue la UI — cubriendo el caso de daemon detenido ya que el atajo global `Ctrl+Shift+V` solo existe mientras el daemon vive.
 - **FR-039**: Cuando el portapapeles contiene archivos copiados desde un gestor de archivos (`file_list`/`text/uri-list`), el sistema MUST almacenarlos como ítem tipo `files` guardando **únicamente sus rutas** — nunca el contenido del archivo, sin importar su tipo ni tamaño (videos, audio, comprimidos, documentos binarios incluidos). Al pegar un ítem `files`, el sistema MUST restaurar la lista de archivos real en el portapapeles (pegado como copia de archivos en gestores) y, en aplicaciones que solo aceptan texto (terminales, editores de código/texto), MUST pegar las rutas separadas por salto de línea como texto. Esta regla aplica por igual a todos los tipos de archivo; la captura de contenido de archivos de texto o imagen queda fuera del alcance del MVP.
 
 ### Key Entities
@@ -213,4 +213,4 @@ Como usuario, quiero añadir una nota descriptiva o etiquetas a un ítem para id
 - El contenido de las notas/etiquetas no se incluye nunca en el portapapeles al pegar.
 - El historial se almacena en texto plano local (sin cifrado en reposo) en el MVP; el riesgo de exposición de datos sensibles queda documentado como mejora futura.
 - La deduplicación es global por contenido (hash único); la pertenencia a pestañas es una relación independiente (`item_tabs`) — un mismo ítem puede categorizarse en varias pestañas.
-- El comando `copyr` actúa como launcher: garantiza daemon activo y dispara `ShowPopup`; es la vía de invocación cuando el daemon está detenido.
+- El comando `rclip` actúa como launcher: garantiza daemon activo y dispara `ShowPopup`; es la vía de invocación cuando el daemon está detenido.

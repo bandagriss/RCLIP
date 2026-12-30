@@ -1,7 +1,7 @@
-# Contract: IPC daemon ↔ UI (`copyr.sock`)
+# Contract: IPC daemon ↔ UI (`rclip.sock`)
 
-Protocolo de comunicación entre `copyr-daemon` (servidor) y `copyr-ui` (cliente)
-sobre Unix Domain Socket en `$XDG_RUNTIME_DIR/copyr.sock`.
+Protocolo de comunicación entre `rclip-daemon` (servidor) y `rclip-ui` (cliente)
+sobre Unix Domain Socket en `$XDG_RUNTIME_DIR/rclip.sock`.
 
 ## Transporte
 
@@ -11,7 +11,7 @@ sobre Unix Domain Socket en `$XDG_RUNTIME_DIR/copyr.sock`.
 - **Framing**: cada mensaje = frame binario `bincode` precedido de un header de
   longitud `u32` little-endian (bytes del payload). Sin TLS (socket local en
   `$XDG_RUNTIME_DIR`, permisos 0600 por defecto del directorio).
-- **Serialización**: `serde` + `bincode` sobre enums Rust — ver `copyr-core/src/ipc.rs`.
+- **Serialización**: `serde` + `bincode` sobre enums Rust — ver `rclip-core/src/ipc.rs`.
 
 ## Mensajes: UI → Daemon (requests)
 
@@ -49,7 +49,7 @@ enum DaemonToUi {
     ItemCaptured { item: ItemSummary },
     /// Confirmación de mutación (favorite/pin/metadata/tab/delete)
     MutationAck { kind: MutationKind, item_id: i64, ok: bool, error: Option<String> },
-    /// Petición de mostrar popup (atajo global Ctrl+Alt+V detectado por daemon)
+    /// Petición de mostrar popup (atajo global Ctrl+Shift+V detectado por daemon)
     ShowPopup,
     /// Petición de ocultar (Escape sin selección — daemon puede forzar)
     HidePopup,
@@ -73,7 +73,7 @@ struct ItemSummary {
     img_width: Option<u32>,
     img_height: Option<u32>,
     byte_size: u64,
-    thumb_path: Option<String>, // ~/.cache/copyr/thumbs/<sha>.webp si existe
+    thumb_path: Option<String>, // ~/.cache/rclip/thumbs/<sha>.webp si existe
     updated_at: i64,            // ms, para ranking por recencia
 }
 ```
@@ -90,7 +90,7 @@ solo se materializa bajo demanda en `PasteItem`/preview de detalle.
    conoce X11; el daemon es el único que toca portapapeles/ventanas.
 3. **Auto-reconexión**: si la UI detecta socket cerrado, notifica al daemon vía
    `ShowPopup`/reconnect; si el daemon detecta UI muerta, la reinicia
-   (supervisión en `copyr-daemon/src/main.rs`).
+   (supervisión en `rclip-daemon/src/main.rs`).
 4. **Orden y atomicidad**: cada mensaje es independiente; el daemon serializa
    escrituras SQLite (un solo writer) y emite `ItemsSnapshot` tras cada mutación.
 5. **Compatibilidad**: `bincode` no es auto-descriptivo; cualquier cambio al enum

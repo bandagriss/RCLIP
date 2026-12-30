@@ -1,4 +1,4 @@
-# Research: CopyR MVP - Fase 1
+# Research: RClip MVP - Fase 1
 
 Todas las decisiones técnicas provienen del plan de implementación proporcionado por
 el usuario. Este documento registra cada decisión, su justificación y las
@@ -7,8 +7,8 @@ implementación.
 
 ## D1. Arquitectura: Cargo workspace de 3 crates
 
-- **Decisión**: `copyr-core` (lib compartida), `copyr-daemon` (bin headless),
-  `copyr-ui` (bin iced). Comunicación exclusivamente vía IPC.
+- **Decisión**: `rclip-core` (lib compartida), `rclip-daemon` (bin headless),
+  `rclip-ui` (bin iced). Comunicación exclusivamente vía IPC.
 - **Rationale**: garantiza la separación estricta daemon/UI exigida por la
   constitución (Principio II), permite compilar la UI sin arrastrar dependencias
   X11 del daemon y viceversa, y reduce tiempos de compilación incremental.
@@ -19,7 +19,7 @@ implementación.
 
 ## D2. UI: `iced 0.14` con ventana persistente oculta
 
-- **Decisión**: `copyr-ui` se ejecuta como proceso persistente con ventana en
+- **Decisión**: `rclip-ui` se ejecuta como proceso persistente con ventana en
   `window::Mode::Hidden`; el daemon envía `ShowPopup` por IPC y la UI conmuta a
   `Windowed` (sin bordes, centrada).
 - **Rationale**: un cold-start de iced (contexto gráfico Vulkan/OpenGL) cuesta
@@ -88,7 +88,7 @@ implementación.
 
 ## D7. IPC: Unix Domain Socket + bincode/serde
 
-- **Decisión**: socket en `$XDG_RUNTIME_DIR/copyr.sock`, frames length-prefixed
+- **Decisión**: socket en `$XDG_RUNTIME_DIR/rclip.sock`, frames length-prefixed
   con `bincode` (binario, sin overhead de texto). Protocolo en
   `contracts/ipc.md`.
 - **Rationale**: UDS es local, rápido y no requiere autenticación de red; bincode
@@ -108,11 +108,11 @@ implementación.
 
 ## D9. Empaquetado y ciclo de vida
 
-- **Decisión**: `copyr.desktop` en `packaging/` con `X-GNOME-Autostart-enabled`
-  para autostart (FR-033); daemon supervisa el proceso `copyr-ui` (lo arranca si
+- **Decisión**: `rclip.desktop` en `packaging/` con `X-GNOME-Autostart-enabled`
+  para autostart (FR-033); daemon supervisa el proceso `rclip-ui` (lo arranca si
   no corre, lo reinicia si crashea — FR-031).
 - **Logging**: `tracing` + `tracing-appender` con rotación diaria en
-  `~/.local/share/copyr/logs/` (FR-034). Niveles: `debug` en dev, `info` default.
+  `~/.local/share/rclip/logs/` (FR-034). Niveles: `debug` en dev, `info` default.
 
 ## Necesidades de clarificación restantes
 

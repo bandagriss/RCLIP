@@ -1,21 +1,21 @@
-# Implementation Plan: Rediseño integral de la interfaz de Copyr
+# Implementation Plan: Rediseño integral de la interfaz de Rclip
 
 **Branch**: `002-ui-redesign` | **Date**: 2026-12-30 | **Spec**: [spec.md](./spec.md)
 
 ## Summary
 
-Rediseño completo de la capa de presentación de `copyr-ui` (iced 0.14)
+Rediseño completo de la capa de presentación de `rclip-ui` (iced 0.14)
 inspirado en Raycast: nueva distribución en módulos `src/ui/` (header,
 categorías, sidebar, lista, preview, menú contextual), sistema de diseño
 por tokens en `theme.rs`, fuentes Inter + JetBrains Mono embebidas, y
-clasificación heurística `ContentKind` en `copyr-core` para las categorías
+clasificación heurística `ContentKind` en `rclip-core` para las categorías
 Código/URL. Sin cambios en daemon, IPC, SQLite ni modelos de datos.
 
 ## Technical Context
 
 **Language/Version**: Rust (workspace edition 2021, release `lto` + `codegen-units=1`)
 
-**Primary Dependencies**: iced 0.14 (`tokio, image, svg, advanced` — ya en uso), arboard/x11rb (daemon, sin cambios), `copyr-core` (se añade `classify.rs`, sin dependencias nuevas previstas)
+**Primary Dependencies**: iced 0.14 (`tokio, image, svg, advanced` — ya en uso), arboard/x11rb (daemon, sin cambios), `rclip-core` (se añade `classify.rs`, sin dependencias nuevas previstas)
 
 **Storage**: SQLite existente — **sin cambios de esquema** (clasificación derivada en lectura)
 
@@ -27,9 +27,9 @@ Código/URL. Sin cambios en daemon, IPC, SQLite ni modelos de datos.
 
 **Performance Goals**: popup renderiza <16 ms/frame (constitución I); clasificación O(n) sobre ≤500 ítems/pestaña, sub-ms; cero regresión en captura/IPC
 
-**Constraints**: fondo sólido `#171A28` (sin alpha de ventana); sin papelera; teclado primero (ninguna acción requiere ratón); `unwrap`/`expect` prohibidos en rutas críticas
+**Constraints**: ~~fondo sólido `#171A28`~~ → ventana ARGB transparente con fondo redondeado pintado por la UI (esquinas suaves, sin XShape); sin papelera; teclado primero (ninguna acción requiere ratón); `unwrap`/`expect` prohibidos en rutas críticas
 
-**Scale/Scope**: ~26 FRs, 3 user stories, 1 crate de lógica nueva (`classify`), reestructura de `main.rs` (1372 líneas) en ~9 módulos UI
+**Scale/Scope**: ~26 FRs, 3 user stories, 1 crate de lógica nueva (`classify`), `main.rs` reestructurado en módulos: `app` (estado+lógica), `message`, `update` (+suscripciones), `view`, `ui/*` (header, tabs, sidebar, list, preview, menu, overlays, styles, widgets), `ipc`, `theme`, `ids`, `scroll`, `assets`
 
 ## Constitution Check
 
@@ -38,7 +38,7 @@ Código/URL. Sin cambios en daemon, IPC, SQLite ni modelos de datos.
 | Principio | Evaluación | Estado |
 |-----------|-----------|--------|
 | I. Latencia Cero (<16 ms, daemon <15 MB) | Rediseño solo UI; `classify` es O(n) puro en core; sin hilos ni polling nuevos | ✅ Pass |
-| II. Separación daemon/UI | Clasificación en `copyr-core` (compartido), UI solo filtra/visualiza; IPC intacto | ✅ Pass |
+| II. Separación daemon/UI | Clasificación en `rclip-core` (compartido), UI solo filtra/visualiza; IPC intacto | ✅ Pass |
 | III. Teclado Primero | Todas las acciones actuales por teclado se conservan; ratón es opcional (hover/menú) | ✅ Pass |
 | IV. Cero Deuda Técnica | `classify` con `Result`-free funciones puras; sin `unwrap` en rutas nuevas | ✅ Pass |
 | Stack estándar | iced/arboard/x11rb/rusqlite sin cambios; fuentes como assets | ✅ Pass |
@@ -69,14 +69,14 @@ specs/002-ui-redesign/
 
 ```text
 crates/
-├── copyr-core/src/
+├── rclip-core/src/
 │   ├── classify.rs       # NUEVO: ContentKind + heurísticas (D4)
 │   ├── lib.rs            # +pub mod classify
 │   ├── search.rs         # integrate kind into SearchIndex results (si aplica)
 │   └── (resto sin cambios)
-├── copyr-daemon/src/     # SIN CAMBIOS (salvo posible constante POPUP_W/H)
+├── rclip-daemon/src/     # SIN CAMBIOS (salvo posible constante POPUP_W/H)
 │   └── autopaste.rs      # actualizar POPUP_W/H a 780×600
-└── copyr-ui/
+└── rclip-ui/
     ├── Cargo.toml        # sin deps nuevas
     ├── assets/fonts/     # NUEVO: Inter + JetBrains Mono TTFs (OFL)
     └── src/
@@ -93,8 +93,8 @@ crates/
 ```
 
 **Structure Decision**: Opción "library/cli/desktop" adaptada — el crate
-`copyr-ui` se organiza en `theme.rs` (tokens) + `ui/` (componentes iced) +
-`main.rs` (estado y wiring). `copyr-core` recibe un único módulo puro nuevo
+`rclip-ui` se organiza en `theme.rs` (tokens) + `ui/` (componentes iced) +
+`main.rs` (estado y wiring). `rclip-core` recibe un único módulo puro nuevo
 (`classify.rs`) testeable sin UI.
 
 ## Phase 0 → Phase 1 resumen

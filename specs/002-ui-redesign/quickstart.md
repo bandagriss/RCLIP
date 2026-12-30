@@ -3,18 +3,18 @@
 ## Prerequisitos
 
 ```sh
-cargo build --release --workspace   # o cargo run -p copyr-ui para debug
-install -Dm755 target/release/copyr* ~/.local/bin/   # setup dev actual
+cargo build --release --workspace   # o cargo run -p rclip-ui para debug
+install -Dm755 target/release/rclip* ~/.local/bin/   # setup dev actual
 ```
 
-El daemon debe estar corriendo (`pgrep -af copyr-daemon`); `copyr` lo
+El daemon debe estar corriendo (`pgrep -af rclip-daemon`); `rclip` lo
 levanta si falta.
 
 ## Escenarios de validación
 
 ### V1 — Apariencia general (US1, CA-001/018)
 
-1. `copyr` → ventana ~780×600, esquinas redondeadas (XShape), fondo
+1. `rclip` → ventana ~780×600, esquinas redondeadas (XShape), fondo
    `#171A28` sólido, cabecera con logo + buscador + hint de atajo.
 2. Listado con filas compactas: icono por tipo, texto truncado, tiempo
    relativo ("hace 5 min"), estrella de favorito, botón "⋯".
@@ -49,13 +49,13 @@ levanta si falta.
 ### V5 — Tipografía y tokens (FR-016..020, CA-011/012)
 
 1. Fuente Inter visible en UI; JetBrains Mono en preview de código/rutas.
-2. `grep -rn "from_rgb" crates/copyr-ui/src/` → solo `theme.rs`.
+2. `grep -rn "from_rgb" crates/rclip-ui/src/` → solo `theme.rs`.
 3. Binario contiene fuentes embebidas (`fc-scan`/`strings` o tamaño +~1-2 MB).
 
 ### V6 — Regresión funcional
 
 1. Captura texto/imagen/archivos sigue funcionando (logs del daemon).
-2. IPC intacto: `copyr` launcher, `Ctrl+Alt+V`, autopaste en terminal
+2. IPC intacto: `rclip` launcher, `Ctrl+Shift+V`, autopaste en terminal
    (Ctrl+Shift+V) y apps normales.
 3. `cargo test --workspace` verde + `cargo clippy` sin nuevos warnings.
 

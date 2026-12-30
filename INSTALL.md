@@ -1,10 +1,10 @@
-# Instalación y desinstalación de CopyR
+# Instalación y desinstalación de RClip
 
-CopyR se distribuye en dos formatos (generados por `packaging/package.sh` en
+RClip se distribuye en dos formatos (generados por `packaging/package.sh` en
 `dist/`):
 
-- `copyr_<version>_amd64.deb` — paquete Debian/Ubuntu (`apt`/`dpkg`).
-- `copyr-<version>-linux-amd64.tar.gz` — tarball genérico con `install.sh`.
+- `rclip_<version>_amd64.deb` — paquete Debian/Ubuntu (`apt`/`dpkg`).
+- `rclip-<version>-linux-amd64.tar.gz` — tarball genérico con `install.sh`.
 
 Requisitos en ambos casos: Linux con **X11** (Xorg o XWayland), GPU con
 **Vulkan u OpenGL** (lo usa iced/wgpu para renderizar) y arquitectura
@@ -17,59 +17,59 @@ Requisitos en ambos casos: Linux con **X11** (Xorg o XWayland), GPU con
 ### Instalar
 
 ```sh
-sudo apt install ./copyr_0.1.0_amd64.deb
+sudo apt install ./rclip_0.1.0_amd64.deb
 ```
 
 Alternativa con `dpkg` (si `apt` se queja de dependencias, corre
 `sudo apt -f install` después):
 
 ```sh
-sudo dpkg -i copyr_0.1.0_amd64.deb
+sudo dpkg -i rclip_0.1.0_amd64.deb
 ```
 
 Qué hace:
 
-- Binarios en `/usr/bin/` (`copyr`, `copyr-daemon`, `copyr-ui`).
+- Binarios en `/usr/bin/` (`rclip`, `rclip-daemon`, `rclip-ui`).
 - Entradas de menú en `/usr/share/applications/` e icono en hicolor.
-- Autostart del daemon en `/etc/xdg/autostart/copyr.desktop` (arranca solo
+- Autostart del daemon en `/etc/xdg/autostart/rclip.desktop` (arranca solo
   al iniciar sesión).
 - Dependencias declaradas: `libc6`, `libfontconfig1`, `libvulkan1`,
   `libgl1`, `libxkbcommon0`, `libxkbcommon-x11-0`.
 
-**Activar sin reiniciar sesión**: ejecuta `copyr` una vez — el launcher
+**Activar sin reiniciar sesión**: ejecuta `rclip` una vez — el launcher
 detecta que no hay daemon y lo levanta (el daemon queda residente aunque
-cierres el popup). El atajo global `Ctrl+Alt+V` queda activo desde ese
+cierres el popup). El atajo global `Ctrl+Shift+V` queda activo desde ese
 momento.
 
 ### Desinstalar
 
 ```sh
-sudo apt remove copyr          # conserva configs
-sudo apt-get remove --purge copyr   # también purga configs del sistema
+sudo apt remove rclip          # conserva configs
+sudo apt-get remove --purge rclip   # también purga configs del sistema
 ```
 
 **Importante**: `apt remove`/`dpkg -r` borran los archivos pero **no matan
 los procesos en ejecución**. Si el daemon o la UI están corriendo,
-`Ctrl+Alt+V` y la captura de portapapeles seguirán activos hasta matarlos:
+`Ctrl+Shift+V` y la captura de portapapeles seguirán activos hasta matarlos:
 
 ```sh
-pkill -f copyr-daemon
-pkill -f copyr-ui
+pkill -f rclip-daemon
+pkill -f rclip-ui
 ```
 
 Orden recomendado para una desinstalación limpia:
 
 ```sh
-pkill -f copyr-daemon; pkill -f copyr-ui   # 1. detener procesos
-sudo apt-get remove --purge copyr          # 2. quitar el paquete
+pkill -f rclip-daemon; pkill -f rclip-ui   # 1. detener procesos
+sudo apt-get remove --purge rclip          # 2. quitar el paquete
 ```
 
 `--purge` elimina las configs del paquete en `/etc`, pero **los datos del
-usuario no se tocan**: tu historial sigue en `~/.local/share/copyr/`
+usuario no se tocan**: tu historial sigue en `~/.local/share/rclip/`
 (`history.db`, `blobs/`, `logs/`). Para borrarlos también:
 
 ```sh
-rm -rf ~/.local/share/copyr   # ¡destructivo! borra TODO el historial
+rm -rf ~/.local/share/rclip   # ¡destructivo! borra TODO el historial
 ```
 
 ---
@@ -79,8 +79,8 @@ rm -rf ~/.local/share/copyr   # ¡destructivo! borra TODO el historial
 ### Instalar
 
 ```sh
-tar xzf copyr-0.1.0-linux-amd64.tar.gz
-cd copyr-0.1.0-linux-amd64
+tar xzf rclip-0.1.0-linux-amd64.tar.gz
+cd rclip-0.1.0-linux-amd64
 ./install.sh
 ```
 
@@ -97,10 +97,10 @@ Qué hace:
 - Binarios en `~/.local/bin/`.
 - Entradas de menú en `~/.local/share/applications/` e icono en
   `~/.local/share/icons/hicolor/`.
-- Autostart en `~/.config/autostart/copyr.desktop`.
-- Assets en `~/.local/share/copyr/assets/`.
-- **Arranca `copyr-daemon` al terminar** (vía `nohup`), así que el atajo
-  `Ctrl+Alt+V` y la captura de portapapeles quedan activos de inmediato,
+- Autostart en `~/.config/autostart/rclip.desktop`.
+- Assets en `~/.local/share/rclip/assets/`.
+- **Arranca `rclip-daemon` al terminar** (vía `nohup`), así que el atajo
+  `Ctrl+Shift+V` y la captura de portapapeles quedan activos de inmediato,
   sin cerrar sesión. Si ya hay un daemon corriendo, el nuevo detecta el
   socket vivo y termina solo.
 
@@ -110,42 +110,42 @@ El tarball no incluye desinstalador; se revierte manualmente:
 
 ```sh
 # 1. Detener procesos (obligatorio: si no, el daemon sigue capturando)
-pkill -f copyr-daemon
-pkill -f copyr-ui
+pkill -f rclip-daemon
+pkill -f rclip-ui
 
 # 2. Borrar binarios (ajusta la ruta si usaste --prefix)
-rm -f ~/.local/bin/copyr ~/.local/bin/copyr-daemon ~/.local/bin/copyr-ui
+rm -f ~/.local/bin/rclip ~/.local/bin/rclip-daemon ~/.local/bin/rclip-ui
 
 # 3. Borrar accesos directos y autostart
-rm -f ~/.local/share/applications/copyr.desktop \
-      ~/.local/share/applications/copyr-launcher.desktop \
-      ~/.config/autostart/copyr.desktop \
-      ~/.local/share/icons/hicolor/scalable/apps/copyr.svg
+rm -f ~/.local/share/applications/rclip.desktop \
+      ~/.local/share/applications/rclip-launcher.desktop \
+      ~/.config/autostart/rclip.desktop \
+      ~/.local/share/icons/hicolor/scalable/apps/rclip.svg
 
 # 4. (Opcional) assets instalados
-rm -rf ~/.local/share/copyr/assets
+rm -rf ~/.local/share/rclip/assets
 
 # 5. (Opcional, destructivo) historial y logs
-rm -rf ~/.local/share/copyr
+rm -rf ~/.local/share/rclip
 ```
 
 También puedes borrar la carpeta donde descomprimiste el tarball
-(`copyr-0.1.0-linux-amd64/`).
+(`rclip-0.1.0-linux-amd64/`).
 
 ---
 
 ## Verificación post-instalación
 
 ```sh
-pgrep -af copyr-daemon     # daemon corriendo
-copyr                      # debe abrir el popup con el historial
+pgrep -af rclip-daemon     # daemon corriendo
+rclip                      # debe abrir el popup con el historial
 ```
 
-`Ctrl+Alt+V` alterna el popup desde cualquier aplicación.
+`Ctrl+Shift+V` alterna el popup desde cualquier aplicación.
 
 ## Notas
 
-- Los datos (`~/.local/share/copyr/`) son **por usuario** e independientes
+- Los datos (`~/.local/share/rclip/`) son **por usuario** e independientes
   del método de instalación: da igual si instalaste por `.deb` o tarball,
   el historial se conserva entre ambos.
 - Si instalas ambos formatos a la vez, el que esté primero en el `PATH`

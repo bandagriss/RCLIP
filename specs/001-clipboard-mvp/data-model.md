@@ -1,6 +1,6 @@
-# Data Model: CopyR MVP - Fase 1
+# Data Model: RClip MVP - Fase 1
 
-Persistencia: SQLite (`~/.local/share/copyr/history.db`, WAL) + blobs en
+Persistencia: SQLite (`~/.local/share/rclip/history.db`, WAL) + blobs en
 filesystem. Todas las entidades se derivan de `spec.md` (Key Entities) y del
 esquema SQL del plan técnico, con una corrección: `is_pinned` añadido tras la
 clarificación Q1 (pin separado de favorito).
@@ -88,7 +88,7 @@ CREATE INDEX idx_item_tabs_tab ON item_tabs(tab_id);
 - **Imágenes**: blob PNG/WebP comprimido en `blobs/<sha256>.<ext>`; la DB guarda
   solo metadatos (dimensiones, tamaño, ruta). Dedup por hash ⇒ mismo blob
   compartido entre pestañas.
-- **Thumbnails**: caché regenerable en `~/.cache/copyr/thumbs/` — nunca es fuente
+- **Thumbnails**: caché regenerable en `~/.cache/rclip/thumbs/` — nunca es fuente
   de verdad; si falta, se regenera desde el blob.
 - **Sin cifrado en reposo** (clarificación Q2): SQLite y blobs en texto plano;
   riesgo documentado en spec.

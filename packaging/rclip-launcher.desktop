@@ -1,0 +1,8 @@
+[desktop entry]
+Type=Application
+Name=RClip (show history)
+Comment=Mostrar historial de portapapeles
+Exec=rclip
+Icon=rclip
+Terminal=false
+Categories=Utility;

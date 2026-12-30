@@ -1,13 +1,13 @@
-# CopyR
+# RClip
 
 Gestor de portapapeles ultrarrápido para Linux (X11), escrito en Rust.
 Workspace con tres crates:
 
-- `copyr-core` — modelos, SQLite (`history.db`), IPC Unix socket, storage de
+- `rclip-core` — modelos, SQLite (`history.db`), IPC Unix socket, storage de
   blobs/thumbnails, búsqueda fuzzy.
-- `copyr-daemon` — daemon residente: captura X11 (XFixes), atajo global
-  `Ctrl+Alt+V`, autopaste (XTest), supervisión de la UI.
-- `copyr-ui` — UI iced con ventana oculta; el launcher `copyr` solicita el popup.
+- `rclip-daemon` — daemon residente: captura X11 (XFixes), atajo global
+  `Ctrl+Shift+V`, autopaste (XTest), supervisión de la UI.
+- `rclip-ui` — UI iced con ventana oculta; el launcher `rclip` solicita el popup.
 
 ## Build
 
@@ -17,9 +17,9 @@ cargo build --release
 
 Binarios resultantes en `target/release/`:
 
-- `copyr-daemon` — daemon (autostart / servicio).
-- `copyr-ui` — interfaz (la lanza el daemon si no está corriendo).
-- `copyr` — launcher: garantiza daemon vivo y muestra el historial
+- `rclip-daemon` — daemon (autostart / servicio).
+- `rclip-ui` — interfaz (la lanza el daemon si no está corriendo).
+- `rclip` — launcher: garantiza daemon vivo y muestra el historial
   (equivale a pulsar el atajo global).
 
 ## Instalación
@@ -28,7 +28,7 @@ Guía completa de instalación y **desinstalación limpia** (ambos formatos):
 **[INSTALL.md](INSTALL.md)**.
 
 Resumen: `packaging/package.sh --build` genera en `dist/` un `.deb`
-(`sudo apt install ./copyr_*.deb`) y un tarball con `install.sh`
+(`sudo apt install ./rclip_*.deb`) y un tarball con `install.sh`
 (`tar xzf ... && ./install.sh`, sin sudo, instala en `~/.local` y arranca
 el daemon automáticamente). Ambos requieren X11 y GPU con Vulkan/OpenGL.
 
@@ -36,14 +36,14 @@ el daemon automáticamente). Ambos requieren X11 y GPU con Vulkan/OpenGL.
 
 ```sh
 # Binarios a ~/.local/bin
-install -Dm755 target/release/copyr-daemon target/release/copyr-ui target/release/copyr ~/.local/bin/
+install -Dm755 target/release/rclip-daemon target/release/rclip-ui target/release/rclip ~/.local/bin/
 
 # Accesos directos y autostart XDG
-install -Dm644 packaging/copyr.desktop packaging/copyr-launcher.desktop packaging/copyr-autostart.desktop ~/.local/share/applications/
-install -Dm644 packaging/copyr-autostart.desktop ~/.config/autostart/copyr.desktop
+install -Dm644 packaging/rclip.desktop packaging/rclip-launcher.desktop packaging/rclip-autostart.desktop ~/.local/share/applications/
+install -Dm644 packaging/rclip-autostart.desktop ~/.config/autostart/rclip.desktop
 
-# Iconos/opcionales: assets SVG en ~/.local/share/copyr/assets/
-install -Dm644 assets/*.svg ~/.local/share/copyr/assets/
+# Iconos/opcionales: assets SVG en ~/.local/share/rclip/assets/
+install -Dm644 assets/*.svg ~/.local/share/rclip/assets/
 ```
 
 Los `.desktop` asumen los binarios en `PATH`. Si instalas en otra ruta,
@@ -51,8 +51,10 @@ ajusta `Exec=` en los archivos de `packaging/`.
 
 ## Uso
 
-- `Ctrl+Alt+V` (global) o ejecutar `copyr`: muestra/oculta el historial.
+- `Ctrl+Shift+V` (global) o ejecutar `rclip`: muestra/oculta el historial.
 - `Enter`: pega el ítem seleccionado en la ventana anterior.
+- `Shift+Enter`: pega como texto plano (limpia HTML/entidades de contenido
+  enriquecido: negritas, colores, fuentes, etc.).
 - `Esc`: cierra y devuelve el foco.
 - `↑`/`↓` o `Ctrl+P`/`Ctrl+N`: navegar. Escribir: búsqueda fuzzy.
 - `Tab`/`Shift+Tab`: cambiar de pestaña.
@@ -62,6 +64,13 @@ ajusta `Exec=` en los archivos de `packaging/`.
 - `Ctrl+M`: mover el ítem seleccionado a otra pestaña.
 - `Ctrl+E`: editar nota/etiquetas del ítem seleccionado.
 - `Ctrl+T`: nueva pestaña.
+- El sidebar filtra por categoría (Todo/Texto/Código/Enlaces/Archivos/
+  Imágenes) con contadores; cada apertura del popup inicia en "Todo".
+- Icono en la bandeja del sistema (StatusNotifierItem): clic abre el popup;
+  el menú tiene "Accesos rápidos" (lista de atajos en un overlay) y "Salir"
+  (cierra daemon + UI).
+- El panel de preview resalta sintaxis de código de forma genérica
+  (js/ts, python, bash/sh, markdown, html, css) sin dependencias externas.
 - Copiar archivos en el gestor de archivos los guarda como rutas (nunca el
   contenido — aplica a todo tipo de archivo, videos incluidos). Al pegarlos
   en otro gestor se copian los archivos reales; en terminales/editores se
@@ -69,13 +78,13 @@ ajusta `Exec=` en los archivos de `packaging/`.
 
 ## Datos
 
-Todo en XDG (`~/.local/share/copyr/` por defecto):
+Todo en XDG (`~/.local/share/rclip/` por defecto):
 
 - `history.db` — SQLite (WAL): `tabs`, `items`, `item_tabs`.
 - `blobs/<sha256>.png` — imágenes capturadas.
-- `thumbs/<sha256>.webp` — thumbnails 128 px.
-- `logs/copyr.log.YYYY-MM-DD` — logs con rotación diaria.
-- Socket IPC: `$XDG_RUNTIME_DIR/copyr.sock`.
+- `thumbs/<sha256>.webp` — thumbnails 512 px (preview nítida).
+- `logs/rclip.log.YYYY-MM-DD` — logs con rotación diaria.
+- Socket IPC: `$XDG_RUNTIME_DIR/rclip.sock`.
 
 ## Dependencias de sistema
 
@@ -88,9 +97,21 @@ Todo en XDG (`~/.local/share/copyr/` por defecto):
 
 ```sh
 cargo test --workspace          # tests unitarios
-cargo bench -p copyr-core       # benchmark de búsqueda (10k ítems)
+cargo bench -p rclip-core       # benchmark de búsqueda (10k ítems)
 cargo clippy --workspace --all-targets
 cargo fmt --all
 ```
 
-Spec Kit: `specs/001-clipboard-mvp/` (spec, plan, tasks, contratos IPC).
+Spec Kit: `specs/001-clipboard-mvp/` (spec, plan, tasks, contratos IPC) y
+`specs/002-ui-redesign/` (rediseño visual: tokens, sidebar, preview,
+ventana ARGB transparente).
+
+## Arquitectura de `rclip-ui`
+
+Patrón Elm/TEA sobre iced: `app.rs` (estado + lógica de dominio),
+`message.rs` (mensajes), `update.rs` (despacho + suscripciones IPC/teclado/
+ventana), `view.rs` + `ui/` (presentación: header, tabs, sidebar, lista,
+preview, menú ⋯, overlays), `ipc.rs` (cliente IPC), `theme.rs` (tokens de
+diseño), `ids.rs`, `scroll.rs` (auto-scroll), `assets.rs` (iconos/fuentes/
+fondo). `rclip-daemon` y `rclip-core` mantienen la separación estricta:
+la UI nunca duplica lógica de filtrado, persistencia ni captura.

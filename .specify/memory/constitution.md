@@ -8,7 +8,7 @@ Sync Impact Report
 - Follow-up TODOs: none
 -->
 
-# CopyR Constitution
+# RClip Constitution
 
 ## Core Principles
 
@@ -19,16 +19,16 @@ reposo) y la interfaz de búsqueda MUST abrirse e indexar resultados en menos de
 **16 ms** (60 FPS). Cualquier cambio que degrade estos presupuestos MUST
 justificarse explícitamente y documentarse en la revisión correspondiente.
 
-Rationale: CopyR existe para ofrecer una experiencia de portapapeles imperceptible;
+Rationale: RClip existe para ofrecer una experiencia de portapapeles imperceptible;
 la latencia percibida es la característica definitoria del producto, no un nice-to-have.
 
 ### II. Separación Estricta Demonio / Interfaz (Client-Server Local)
 
 La arquitectura MUST separar dos componentes con responsabilidades disjuntas:
 
-- **Daemon (`copyr-daemon`):** escucha eventos del portapapeles del sistema, aplica
+- **Daemon (`rclip-daemon`):** escucha eventos del portapapeles del sistema, aplica
   filtros de deduplicación y persiste los datos en disco de forma asíncrona.
-- **UI (`copyr-ui`):** se lanza bajo demanda (o permanece oculta en memoria), lee el
+- **UI (`rclip-ui`):** se lanza bajo demanda (o permanece oculta en memoria), lee el
   índice ultrarrápido y se cierra/oculta inmediatamente tras seleccionar un elemento.
 
 La UI MUST NOT asumir responsabilidad de captura o persistencia, y el daemon MUST
@@ -107,7 +107,7 @@ justificadas explícitamente en el plan del feature correspondiente.
 
 - **Ventana Flotante:** invocable desde cualquier aplicación mediante un atajo
   global.
-- **Pegado Directo (Auto-Paste):** al presionar `Enter` sobre un elemento, CopyR
+- **Pegado Directo (Auto-Paste):** al presionar `Enter` sobre un elemento, RClip
   copia el contenido al portapapeles del sistema, oculta su ventana, devuelve el
   foco a la ventana anterior y simula `Ctrl + V` (o `Ctrl + Shift + V` en
   terminales).
@@ -125,7 +125,7 @@ justificadas explícitamente en el plan del feature correspondiente.
 
 ## Governance
 
-Esta constitución es el documento rector del proyecto CopyR y prevalece sobre
+Esta constitución es el documento rector del proyecto RClip y prevalece sobre
 cualquier otra práctica, convención o decisión individual cuando exista conflicto.
 
 - **Enmiendas:** toda modificación a los principios, al stack o al alcance

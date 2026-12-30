@@ -1,0 +1,9 @@
+[desktop entry]
+Type=Application
+Name=RClip
+Comment=Gestor de portapapeles ultrarrápido
+Exec=rclip-daemon --daemon
+Icon=rclip
+Terminal=false
+Categories=Utility;
+X-GNOME-Autostart-enabled=true

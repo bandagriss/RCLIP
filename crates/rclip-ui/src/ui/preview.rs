@@ -1,7 +1,7 @@
 //! Panel de previsualización del item seleccionado (texto, código, URL,
 //! archivos o imagen con thumbnail).
 
-use iced::widget::{column, container, row, text, Image};
+use iced::widget::{column, container, row, scrollable, text, Image};
 use iced::{ContentFit, Element, Length};
 
 use rclip_core::classify::{classify, ContentKind};
@@ -21,6 +21,20 @@ pub(crate) fn preview_panel(state: &App) -> Element<'_, Message> {
     };
 
     let (title, body_el, _mono) = preview_content(item);
+
+    // Scrollable solo para previews de texto/código/archivos: el
+    // contenido rellena el alto del panel y el resto se recorre con la
+    // rueda (antes se centraba y se cortaba). La imagen queda fija con
+    // ContentFit::Contain — dentro de un scrollable su height Fill
+    // colapsaría.
+    let body_el: Element<'_, Message> =
+        if item.item_type == rclip_core::models::ItemType::Image {
+            body_el
+        } else {
+            scrollable::Scrollable::new(body_el)
+                .height(Length::Fill)
+                .into()
+        };
 
     let panel = column![
         text(title)
@@ -118,12 +132,19 @@ fn preview_content<'a>(item: &'a ItemSummary) -> (String, Element<'a, Message>, 
                 ("URL".to_string(), body, true)
             }
             ContentKind::Code => {
-                let snippet: String = item.preview.lines().take(8).collect::<Vec<_>>().join("\n");
+                // Suficientes líneas para desbordar el preview y probar el
+                // scroll; el render completo lo hace el usuario.
+                let snippet: String = item
+                    .preview
+                    .lines()
+                    .take(40)
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 let body: Element<'a, Message> = code_view(&snippet);
                 ("Código".to_string(), body, true)
             }
             ContentKind::Text => {
-                let snippet: String = item.preview.lines().take(4).collect::<Vec<_>>().join("\n");
+                let snippet: String = item.preview.lines().take(12).collect::<Vec<_>>().join("\n");
                 let body: Element<'a, Message> = text(snippet)
                     .size(t::SIZE_DESC)
                     .font(t::FONT_UI)

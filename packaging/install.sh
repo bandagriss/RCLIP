@@ -49,13 +49,19 @@ echo ""
 echo "Asegúrate de que $DEST/bin esté en tu PATH."
 echo "El daemon arranca solo al iniciar sesión; también puedes ejecutarlo"
 echo "manualmente con: rclip-daemon --daemon"
+echo ""
+echo "Nota Wayland: el autopaste requiere un dispositivo de entrada virtual."
+echo "  - /dev/uinput accesible (grupo 'input'), o"
+echo "  - 'ydotool' instalado (ydotoold en ejecución)."
+echo "  Sin ninguno, RClip sigue funcionando: el contenido queda en el"
+echo "  portapapeles para pegado manual."
 
 # Arrancar el daemon ya mismo (best-effort): sin él no hay captura de
 # portapapeles ni atajo global hasta el próximo inicio de sesión o hasta
 # que se ejecute `rclip`. Si ya hay uno corriendo, el daemon detecta el
 # socket vivo y termina solo (IpcError::AlreadyRunning).
-if [ "$START_DAEMON" = 1 ] && [ -n "${DISPLAY:-}" ]; then
+if [ "$START_DAEMON" = 1 ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
     mkdir -p "$HOME/.local/share/rclip/logs"
     nohup "$DEST/bin/rclip-daemon" </dev/null >>"$HOME/.local/share/rclip/logs/install.log" 2>&1 &
-    echo "Daemon iniciado (atajo global Ctrl+Alt+V activo)."
+    echo "Daemon iniciado (atajo global activo según sesión; también 'rclip')."
 fi

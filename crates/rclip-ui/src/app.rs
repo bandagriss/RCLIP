@@ -7,18 +7,18 @@
 
 use std::time::{Duration, Instant};
 
-use rclip_core::ipc::UiToDaemon;
-use rclip_core::models::{ItemSummary, Tab, UNDO_DELETE_MS};
-use rclip_core::search::SearchIndex;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::operation;
 use iced::{window, Task};
+use rclip_core::ipc::UiToDaemon;
+use rclip_core::models::{ItemSummary, Tab, UNDO_DELETE_MS};
+use rclip_core::search::SearchIndex;
 
 use crate::ids::{EDITOR_NOTE_ID, LIST_SCROLL_ID, NEW_TAB_ID, SEARCH_ID};
 use crate::ipc;
 use crate::message::Message;
-use crate::scroll::EnsureVisible;
+use crate::scroll::{scroll_to_top, EnsureVisible};
 use crate::ui;
 
 // ---------- Sub-estados ----------
@@ -189,8 +189,13 @@ impl App {
     }
 
     /// Mueve la ventana a la posición sugerida por el daemon (monitor del
-    /// foco). Sin posición o sin window_id → no-op.
+    /// foco). Sin posición, sin window_id o sin soporte de posicionamiento
+    /// (Wayland: iced/winit no mueve ventanas por coordenadas — FR-004a)
+    /// → no-op; el popup queda centrado.
     fn move_task(&self) -> Task<Message> {
+        if !rclip_platform::window_backend().supports_positioning() {
+            return Task::none();
+        }
         match (self.window_id, self.popup_pos) {
             (Some(id), Some((x, y))) => window::move_to(id, iced::Point::new(x as f32, y as f32)),
             _ => Task::none(),
@@ -224,12 +229,18 @@ impl App {
         self.picker = None;
         self.confirm_delete = None;
         // Estado transitorio de la vista: cada apertura empieza limpia
-        // (filtro "Todo", sin menú/modal). La pestaña activa NO se toca:
-        // persiste vía daemon y es lo que el usuario espera conservar.
+        // (filtro "Todo", sin menú/modal, sección "Recientes").
         self.category = Category::All;
         self.row_menu = None;
         self.new_tab_input = None;
         self.shortcuts_open = false;
+        // Siempre abrir en "Recientes" con la pestaña de inicio: no
+        // recordar la sección/pestaña de la sesión anterior.
+        let nav_task = if self.section != NavSection::Recents {
+            self.nav_section(NavSection::Recents)
+        } else {
+            Task::none()
+        };
         self.rebuild_order();
         let refocus = Task::perform(
             async {
@@ -237,7 +248,8 @@ impl App {
             },
             |_| Message::AfterPopupShown,
         );
-        Task::batch([self.show_tasks(), refocus])
+        let scroll_top = scroll_to_top(LIST_SCROLL_ID.into());
+        Task::batch([self.show_tasks(), refocus, scroll_top, nav_task])
     }
 
     pub(crate) fn hide_popup(&mut self) -> Task<Message> {

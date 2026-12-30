@@ -2,7 +2,7 @@
 //!
 //! Sin dependencias externas: detección heurística del lenguaje y un
 //! tokenizador por línea con estado de comentarios/cadenas multilínea.
-//! Lenguajes: js/ts, python, bash/sh, markdown, html, css + genérico.
+//! Lenguajes: js/ts, python, bash/sh, markdown, html, css, json + genérico.
 
 use iced::Color;
 
@@ -16,6 +16,7 @@ pub(crate) enum Lang {
     Markdown,
     Html,
     Css,
+    Json,
 }
 
 /// Detecta el lenguaje por heurísticas sobre las primeras líneas.
@@ -25,7 +26,8 @@ pub(crate) fn detect_lang(code: &str) -> Option<Lang> {
     if sample.trim().is_empty() {
         return None;
     }
-    let scores: [(Lang, usize); 6] = [
+    let scores: [(Lang, usize); 7] = [
+        (Lang::Json, score_json(&sample)),
         (Lang::Html, score_html(&sample)),
         (Lang::Css, score_css(&sample)),
         (Lang::Markdown, score_markdown(&sample)),
@@ -39,6 +41,29 @@ pub(crate) fn detect_lang(code: &str) -> Option<Lang> {
 
 fn count(hay: &str, needles: &[&str]) -> usize {
     needles.iter().map(|n| hay.matches(n).count()).sum()
+}
+
+/// JSON: empieza por `{`/`[` y tiene pares `"clave":`. La puntuación
+/// estructural desambigua de JS/CSS (que no empiezan así normalmente).
+fn score_json(s: &str) -> usize {
+    let t = s.trim_start();
+    if !(t.starts_with('{') || t.starts_with('[')) {
+        return 0;
+    }
+    let pairs = s
+        .as_bytes()
+        .windows(2)
+        .filter(|w| *w == *b"\":")
+        .count();
+    let structural = s
+        .as_bytes()
+        .iter()
+        .filter(|b| matches!(b, b'{' | b'}' | b'[' | b']'))
+        .count();
+    if pairs == 0 {
+        return 0;
+    }
+    10 + pairs * 3 + structural
 }
 
 fn score_html(s: &str) -> usize {
@@ -401,6 +426,15 @@ fn spec_for(lang: Lang) -> LangSpec {
             html_tags: false,
             css: true,
         },
+        Lang::Json => LangSpec {
+            line_comment: "",
+            block_comment: None,
+            strings: &["\""],
+            keywords: &["true", "false", "null"],
+            builtins: &[],
+            html_tags: false,
+            css: false,
+        },
         // Markdown tiene su propio renderer; esta spec solo cubre el caso
         // de que se use el tokenizador genérico como fallback.
         Lang::Markdown => LangSpec {
@@ -465,8 +499,9 @@ fn tokenize_line(line: &str, spec: &LangSpec, state: &mut ScanState) -> Vec<(Str
         if state.in_block_comment {
             if let Some((_, end)) = spec.block_comment {
                 if let Some(pos) = rest.find(end) {
-                    push(&mut tokens, &rest[..pos + end.len()], t::TEXT_DIM);
-                    i += pos + end.len();
+                    let byte_end = pos + end.len();
+                    push(&mut tokens, &rest[..byte_end], t::TEXT_DIM);
+                    i += rest[..byte_end].chars().count();
                     state.in_block_comment = false;
                 } else {
                     push(&mut tokens, &rest, t::TEXT_DIM);
@@ -481,8 +516,9 @@ fn tokenize_line(line: &str, spec: &LangSpec, state: &mut ScanState) -> Vec<(Str
         if let Some(delim) = state.in_string.clone() {
             if let Some(pos) = rest.find(delim.as_str()) {
                 let dl = delim.len();
-                push(&mut tokens, &rest[..pos + dl], t::SUCCESS);
-                i += pos + dl;
+                let byte_end = pos + dl;
+                push(&mut tokens, &rest[..byte_end], t::SUCCESS);
+                i += rest[..byte_end].chars().count();
                 state.in_string = None;
             } else {
                 push(&mut tokens, &rest, t::SUCCESS);
@@ -496,7 +532,7 @@ fn tokenize_line(line: &str, spec: &LangSpec, state: &mut ScanState) -> Vec<(Str
             if rest.starts_with(start) {
                 state.in_block_comment = true;
                 push(&mut tokens, start, t::TEXT_DIM);
-                i += start.len();
+                i += start.chars().count();
                 continue;
             }
         }
@@ -520,8 +556,9 @@ fn tokenize_line(line: &str, spec: &LangSpec, state: &mut ScanState) -> Vec<(Str
                 if triple && (*s == "\"" || *s == "'") {
                     let delim3 = format!("{s}{s}{s}");
                     if let Some(end) = rest[3..].find(&delim3) {
-                        push(&mut tokens, &rest[..3 + end + 3], t::SUCCESS);
-                        i += 3 + end + 3;
+                        let byte_end = 3 + end + 3;
+                        push(&mut tokens, &rest[..byte_end], t::SUCCESS);
+                        i += rest[..byte_end].chars().count();
                     } else {
                         state.in_string = Some(delim3);
                         push(&mut tokens, &rest, t::SUCCESS);
@@ -548,7 +585,8 @@ fn tokenize_line(line: &str, spec: &LangSpec, state: &mut ScanState) -> Vec<(Str
                     j += 1;
                 }
                 let end = if closed { j } else { chars.len() - i };
-                push(&mut tokens, &rest[..end], t::SUCCESS);
+                let text: String = chars[i..i + end].iter().collect();
+                push(&mut tokens, &text, t::SUCCESS);
                 i += end;
                 matched_string = true;
                 break;
@@ -566,8 +604,9 @@ fn tokenize_line(line: &str, spec: &LangSpec, state: &mut ScanState) -> Vec<(Str
                 .is_some_and(|c| c.is_alphabetic() || *c == '/' || *c == '!' || *c == '?')
         {
             if let Some(pos) = rest.find('>') {
-                push(&mut tokens, &rest[..pos + 1], t::SECONDARY);
-                i += pos + 1;
+                let byte_end = pos + 1;
+                push(&mut tokens, &rest[..byte_end], t::SECONDARY);
+                i += rest[..byte_end].chars().count();
                 continue;
             }
         }
@@ -789,6 +828,14 @@ mod tests {
     }
 
     #[test]
+    fn detects_json() {
+        let code = "{\n  \"name\": \"rclip\",\n  \"version\": 1,\n  \"ok\": true\n}";
+        assert_eq!(detect_lang(code), Some(Lang::Json));
+        assert_eq!(detect_lang("{\"a\": 1}"), Some(Lang::Json));
+        assert_eq!(detect_lang("[1, 2]"), None); // array sin pares "k":v
+    }
+
+    #[test]
     fn detects_markdown() {
         let code = "# Título\n\n- item uno\n- item dos\n\n**negrita** y `codigo`\n";
         assert_eq!(detect_lang(code), Some(Lang::Markdown));
@@ -828,5 +875,27 @@ mod tests {
         assert!(lines[0]
             .iter()
             .any(|(s, c)| s.contains("nota") && *c == t::TEXT_DIM));
+    }
+
+    #[test]
+    fn multibyte_inside_string_does_not_panic() {
+        // Regresión: 'i' cuenta chars pero rest.find() devuelve bytes.
+        // Contenido multibyte dentro de strings/comments/HTML debe tokenizar
+        // sin panic y conservando el texto completo.
+        let cases = [
+            "const s = \"★ hola ✓\";",
+            "{\"k\": \"café ★\", \"n\": 1}",
+            "let x = 1; // nota ★ ü",
+            "<p>★ texto</p>",
+            "x = 'áéíóú' + 2",
+        ];
+        for code in cases {
+            let lines = highlight(code);
+            let joined: String = lines
+                .iter()
+                .flat_map(|l| l.iter().map(|(s, _)| s.as_str()))
+                .collect();
+            assert_eq!(joined, code, "token stream debe reconstruir la línea");
+        }
     }
 }

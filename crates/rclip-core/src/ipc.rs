@@ -1,7 +1,13 @@
 use std::io::{Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
+use interprocess::local_socket::prelude::{LocalSocketListener, LocalSocketStream};
+use interprocess::local_socket::traits::{Listener, Stream as _};
+#[cfg(unix)]
+use interprocess::local_socket::GenericFilePath;
+use interprocess::local_socket::{ListenerOptions, Name, ToFsName};
+#[cfg(windows)]
+use interprocess::os::windows::local_socket::NamedPipe;
 use serde::{Deserialize, Serialize};
 
 use crate::models::ItemSummary;
@@ -23,6 +29,36 @@ pub enum IpcError {
 }
 
 pub type Result<T> = std::result::Result<T, IpcError>;
+
+/// Transporte IPC cross-platform (spec 004): socket Unix en Linux,
+/// named pipe en Windows. Los mensajes y el framing no cambian.
+pub type IpcListener = LocalSocketListener;
+pub type IpcStream = LocalSocketStream;
+
+/// Convierte el endpoint (`Paths::ipc_endpoint()`) a un nombre de socket
+/// local: ruta de filesystem en Unix, `\\.\pipe\rclip` en Windows.
+fn socket_name(path: &Path) -> Result<Name<'static>> {
+    #[cfg(unix)]
+    {
+        path.to_fs_name::<GenericFilePath>()
+            .map(|n| n.into_owned())
+            .map_err(IpcError::Io)
+    }
+    #[cfg(windows)]
+    {
+        path.to_fs_name::<NamedPipe>()
+            .map(|n| n.into_owned())
+            .map_err(IpcError::Io)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(IpcError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "local sockets unsupported on this platform",
+        )))
+    }
+}
 
 // ---------- Mensajes UI → Daemon ----------
 
@@ -157,24 +193,33 @@ pub fn read_message<T: for<'de> Deserialize<'de>>(r: &mut impl Read) -> Result<T
 
 // ---------- Servidor (daemon) ----------
 
-/// Escucha en `path` (Unix socket). Devuelve el listener; cada conexión
-/// aceptada debe hacer handshake (`Hello`) antes de intercambiar mensajes.
-pub fn bind(path: &Path) -> Result<UnixListener> {
-    // Si el socket responde hay un daemon vivo: no lo pisamos (borrar el
-    // archivo y re-bind dejaría dos daemons compitiendo por el socket).
-    // Si el archivo existe pero no responde, es un socket huérfano.
-    if UnixStream::connect(path).is_ok() {
+/// Escucha en `path` (socket Unix / named pipe). Devuelve el listener;
+/// cada conexión aceptada debe hacer handshake (`Hello`) antes de
+/// intercambiar mensajes.
+pub fn bind(path: &Path) -> Result<IpcListener> {
+    let name = socket_name(path)?;
+    // Si el endpoint responde hay un daemon vivo: no lo pisamos.
+    // Si existe un archivo huérfano (socket Unix muerto), se retira.
+    if IpcStream::connect(name.borrow()).is_ok() {
         return Err(IpcError::AlreadyRunning);
     }
+    #[cfg(unix)]
     if path.exists() {
         let _ = std::fs::remove_file(path);
     }
-    let listener = UnixListener::bind(path)?;
-    Ok(listener)
+    ListenerOptions::new()
+        .name(name)
+        .create_sync()
+        .map_err(IpcError::Io)
 }
 
-pub fn accept_and_handshake(listener: &UnixListener) -> Result<UnixStream> {
-    let (mut stream, _) = listener.accept()?;
+/// Acepta una conexión entrante sin handshake (el caller lo hace).
+pub fn accept(listener: &IpcListener) -> Result<IpcStream> {
+    listener.accept().map_err(IpcError::Io)
+}
+
+pub fn accept_and_handshake(listener: &IpcListener) -> Result<IpcStream> {
+    let mut stream = listener.accept().map_err(IpcError::Io)?;
     let hello: Hello = read_message(&mut stream)?;
     if hello.protocol_version != PROTOCOL_VERSION {
         return Err(IpcError::VersionMismatch(
@@ -198,9 +243,10 @@ pub fn accept_and_handshake(listener: &UnixListener) -> Result<UnixStream> {
 
 // ---------- Cliente (UI) ----------
 
-/// Conecta al socket del daemon y hace handshake como UI.
-pub fn connect(path: &Path) -> Result<UnixStream> {
-    let mut stream = UnixStream::connect(path)?;
+/// Conecta al socket/pipe del daemon y hace handshake como UI.
+pub fn connect(path: &Path) -> Result<IpcStream> {
+    let name = socket_name(path)?;
+    let mut stream = IpcStream::connect(name).map_err(IpcError::Io)?;
     write_message(
         &mut stream,
         &Hello {

@@ -1,6 +1,6 @@
+use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use rclip_core::models::{ItemSummary, ItemType};
 use rclip_core::search::SearchIndex;
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
 
 fn make_items(n: usize) -> Vec<ItemSummary> {
     (0..n)

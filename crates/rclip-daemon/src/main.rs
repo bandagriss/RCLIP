@@ -1,8 +1,5 @@
-mod autopaste;
-mod hotkey;
 mod ipc_handler;
 mod state;
-mod tray;
 mod watcher;
 
 use std::process::ExitCode;
@@ -12,7 +9,8 @@ use rclip_core::db::Database;
 use rclip_core::ipc;
 use rclip_core::logging;
 use rclip_core::storage::Paths;
-use tracing::{error, info};
+use rclip_platform::{make_backends, probe};
+use tracing::{error, info, warn};
 
 fn main() -> ExitCode {
     match run() {
@@ -46,10 +44,34 @@ fn run() -> Result<(), String> {
     let db = Database::open(&db_path).map_err(|e| format!("db open: {e}"))?;
     let db = Arc::new(db);
 
-    let state = Arc::new(state::DaemonState::new(Arc::clone(&db), paths.clone()));
+    // Backend de plataforma según sesión (X11/Wayland) y capacidades
+    // detectadas — spec 003 / FR-001. Las capacidades ausentes degradan
+    // a NullBackend sin crash (FR-007).
+    let session = rclip_platform::detect_session();
+    let caps = probe();
+    info!(
+        "session={:?} clipboard={:?} hotkey={:?} input={:?}",
+        session, caps.clipboard, caps.global_hotkey, caps.input_injection
+    );
+    let backends = make_backends(session, &caps);
+    let rclip_platform::PlatformBackends {
+        clipboard,
+        hotkey,
+        input,
+        window: _window,
+        tray,
+        ..
+    } = backends;
+
+    let state = Arc::new(state::DaemonState::new(
+        Arc::clone(&db),
+        paths.clone(),
+        clipboard,
+        input,
+    ));
 
     // Servidor IPC.
-    let sock = paths.socket_path();
+    let sock = paths.ipc_endpoint();
     let listener = ipc::bind(&sock).map_err(|e| format!("ipc bind {}: {e}", sock.display()))?;
     info!("ipc listening on {}", sock.display());
 
@@ -73,11 +95,48 @@ fn run() -> Result<(), String> {
     }
     {
         let st = Arc::clone(&state);
-        std::thread::spawn(move || hotkey::run(st));
+        std::thread::spawn(move || {
+            let suppress = st.pasting_flag();
+            let on_press = Box::new(move || {
+                // Ignorar el atajo sintético del autopaste (p. ej.
+                // Ctrl+Shift+V en terminales = hotkey de apertura).
+                if !st.is_pasting() {
+                    st.request_popup();
+                }
+            });
+            if let Err(e) =
+                hotkey.run(rclip_platform::hotkey::DEFAULT_ACCEL, on_press, suppress)
+            {
+                // NullHotkey u otro fallo → la apertura queda por comando
+                // `rclip` / bandeja (FR-005, spec Q2=B).
+                warn!("global hotkey disabled: {e}");
+            }
+        });
     }
 
     // Icono de bandeja (Salir / Accesos rápidos / clic → popup).
-    tray::run(state.clone());
+    // ksni/DBus es portable X11/Wayland.
+    {
+        let st = Arc::clone(&state);
+        if let Err(e) = tray.spawn(rclip_platform::tray::TrayActions {
+            on_activate: Box::new({
+                let st = Arc::clone(&st);
+                move || st.request_popup()
+            }),
+            on_shortcuts: Box::new({
+                let st = Arc::clone(&st);
+                move || st.broadcast(&rclip_core::ipc::DaemonToUi::ShowShortcuts)
+            }),
+            on_quit: Box::new({
+                let st = Arc::clone(&st);
+                move || {
+                    st.broadcast(&rclip_core::ipc::DaemonToUi::Quit);
+                }
+            }),
+        }) {
+            warn!("tray backend failed: {e}");
+        }
+    }
 
     info!("rclip-daemon ready");
     // El proceso vive mientras los hilos hijos estén activos; main duerme.

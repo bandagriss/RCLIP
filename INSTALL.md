@@ -6,9 +6,16 @@ RClip se distribuye en dos formatos (generados por `packaging/package.sh` en
 - `rclip_<version>_amd64.deb` — paquete Debian/Ubuntu (`apt`/`dpkg`).
 - `rclip-<version>-linux-amd64.tar.gz` — tarball genérico con `install.sh`.
 
-Requisitos en ambos casos: Linux con **X11** (Xorg o XWayland), GPU con
-**Vulkan u OpenGL** (lo usa iced/wgpu para renderizar) y arquitectura
-**amd64**. No se necesita Rust ni compilación.
+Requisitos en ambos casos: Linux con sesión **X11** (Xorg o XWayland) o
+**Wayland**, GPU con **Vulkan u OpenGL** (lo usa iced/wgpu para renderizar)
+y arquitectura **amd64**. No se necesita Rust ni compilación.
+
+En **Wayland**, para el autopaste (Ctrl+V inyectado tras elegir un ítem)
+hace falta además `/dev/uinput` accesible (grupo `input`) o el paquete
+`ydotool` con `ydotoold` en ejecución. Sin ninguno de los dos, RClip sigue
+funcionando: el contenido queda en el portapapeles y se pega a mano.
+Otras limitaciones de Wayland (atajo global solo en KDE, popup centrado):
+ver la sección "Wayland" del [README](README.md).
 
 ---
 
@@ -34,7 +41,8 @@ Qué hace:
 - Autostart del daemon en `/etc/xdg/autostart/rclip.desktop` (arranca solo
   al iniciar sesión).
 - Dependencias declaradas: `libc6`, `libfontconfig1`, `libvulkan1`,
-  `libgl1`, `libxkbcommon0`, `libxkbcommon-x11-0`.
+  `libgl1`, `libxkbcommon0`, `libxkbcommon-x11-0`. El soporte Wayland usa
+  crates Rust enlazados estáticamente (no añade paquetes del sistema).
 
 **Activar sin reiniciar sesión**: ejecuta `rclip` una vez — el launcher
 detecta que no hay daemon y lo levanta (el daemon queda residente aunque
@@ -99,8 +107,8 @@ Qué hace:
   `~/.local/share/icons/hicolor/`.
 - Autostart en `~/.config/autostart/rclip.desktop`.
 - Assets en `~/.local/share/rclip/assets/`.
-- **Arranca `rclip-daemon` al terminar** (vía `nohup`), así que el atajo
-  `Ctrl+Shift+V` y la captura de portapapeles quedan activos de inmediato,
+- **Arranca `rclip-daemon` al terminar** (vía `nohup`), así que la captura
+  de portapapeles y el acceso al popup quedan activos de inmediato,
   sin cerrar sesión. Si ya hay un daemon corriendo, el nuevo detecta el
   socket vivo y termina solo.
 
@@ -133,6 +141,43 @@ También puedes borrar la carpeta donde descomprimiste el tarball
 (`rclip-0.1.0-linux-amd64/`).
 
 ---
+
+## Windows (portable)
+
+RClip en Windows se distribuye como zip portable generado por
+`packaging\package-windows.ps1` (`dist/rclip-<ver>-windows-x64.zip`).
+
+### Instalar
+
+```powershell
+# Desde la carpeta descomprimida del paquete:
+.\install.ps1                 # copia a %LOCALAPPDATA%\Programs\rclip,
+                              # acceso directo y autostart HKCU Run
+.\install.ps1 -NoAutostart    # sin entrada de arranque automático
+.\install.ps1 -NoShortcut     # sin acceso directo en el escritorio
+```
+
+También puede usarse **sin instalar**: ejecutar `rclip.exe` (abrir
+historial), `rclip-daemon.exe` (captura en segundo plano) y `rclip-ui.exe`
+directamente desde la carpeta del zip.
+
+### Desinstalar
+
+```powershell
+.\uninstall.ps1               # mata procesos, borra Run key y binarios;
+                              # conserva %LOCALAPPDATA%\rclip (historial)
+.\uninstall.ps1 -PurgeData    # además borra el historial y logs
+```
+
+### Notas Windows
+
+- Requiere Windows 10/11 de escritorio con sesión de usuario normal
+  (sin admin). El autostart usa `HKCU\...\Run`, no servicios.
+- Si `Ctrl+Shift+V` está ocupado por otra app, el daemon reintenta ~5 min
+  y luego desactiva el atajo: abre el popup con `rclip.exe` o el icono de
+  bandeja.
+- El autopaste usa `SendInput`; en terminales (Windows Terminal, cmd,
+  PowerShell, WSL…) envía `Ctrl+Shift+V` automáticamente.
 
 ## Verificación post-instalación
 

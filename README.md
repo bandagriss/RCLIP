@@ -1,12 +1,15 @@
 # RClip
 
-Gestor de portapapeles ultrarrápido para Linux (X11), escrito en Rust.
-Workspace con tres crates:
+Gestor de portapapeles ultrarrápido para Linux (X11 y Wayland), escrito en
+Rust. Workspace con cuatro crates:
 
 - `rclip-core` — modelos, SQLite (`history.db`), IPC Unix socket, storage de
   blobs/thumbnails, búsqueda fuzzy.
-- `rclip-daemon` — daemon residente: captura X11 (XFixes), atajo global
-  `Ctrl+Shift+V`, autopaste (XTest), supervisión de la UI.
+- `rclip-platform` — frontera OS↔dominio: detección de sesión
+  (`X11`/`Wayland`), capacidades del compositor y backends de portapapeles,
+  atajo global, inyección de input, windowing y bandeja (`x11/` y `wayland/`).
+- `rclip-daemon` — daemon residente: captura de portapapeles, atajo global,
+  autopaste, supervisión de la UI. Consume `rclip-platform`.
 - `rclip-ui` — UI iced con ventana oculta; el launcher `rclip` solicita el popup.
 
 ## Build
@@ -30,7 +33,8 @@ Guía completa de instalación y **desinstalación limpia** (ambos formatos):
 Resumen: `packaging/package.sh --build` genera en `dist/` un `.deb`
 (`sudo apt install ./rclip_*.deb`) y un tarball con `install.sh`
 (`tar xzf ... && ./install.sh`, sin sudo, instala en `~/.local` y arranca
-el daemon automáticamente). Ambos requieren X11 y GPU con Vulkan/OpenGL.
+el daemon automáticamente). Ambos requieren GPU con Vulkan/OpenGL; la sesión
+puede ser X11 o Wayland.
 
 ### Manual (desde fuentes)
 
@@ -89,9 +93,54 @@ Todo en XDG (`~/.local/share/rclip/` por defecto):
 ## Dependencias de sistema
 
 - Rust ≥ 1.85 (workspace edition 2024).
-- X11 (Xorg o XWayland) con extensiones XFixes y XTest — `x11rb`, `arboard`.
+- **X11** (Xorg o XWayland) con extensiones XFixes y XTest — `x11rb`,
+  `arboard` — o **Wayland** con compositor que exponga `ext-data-control` /
+  `wlr-data-control` (KDE, GNOME 48+, Sway, Hyprland…). Sin data-control,
+  RClip captura vía XWayland si está disponible.
+- Wayland autopaste: `/dev/uinput` accesible (grupo `input`) o `ydotool`
+  instalado; sin ninguno, el contenido queda en el portapapeles para pegado
+  manual.
 - `libxcb`/`libxkbcommon` vía crates enlazados (normalmente ya presentes).
 - GPU/drivers WGPU para iced (Vulkan/OpenGL/GL ES).
+
+## Wayland — soporte y limitaciones
+
+El daemon detecta la sesión al arrancar y elige backends automáticamente
+(spec: `specs/003-wayland-support/`):
+
+- **Portapapeles**: `wl-clipboard-rs` (ext/wlr-data-control) con fallback a
+  XWayland.
+- **Atajo global**: KDE vía `org.kde.KGlobalAccel` (DBus); otros compositores
+  abren el popup con `rclip` o clic en la bandeja.
+- **Autopaste**: dispositivo virtual `uinput` (Ctrl+V); fallback `ydotool`.
+- **Popup**: iced/winit — always-on-top best-effort; en Wayland no se puede
+  posicionar por coordenadas ni enfocar la ventana origen, así que el popup
+  se centra (limitación de FR-004a).
+
+El historial en `~/.local/share/rclip/` es el mismo en X11 y Wayland.
+
+## Windows — soporte y limitaciones
+
+RClip también funciona en Windows 10/11 de escritorio (spec:
+`specs/004-windows-support/`). Distribución **portable**: zip con los tres
+binarios + `install.ps1`/`uninstall.ps1` en `packaging/`; no hay MSI/NSIS.
+
+- **Portapapeles**: Win32 (`CF_UNICODETEXT`, `CF_DIB` para imágenes,
+  `CF_HDROP` para archivos) con detección de cambios por polling.
+- **Atajo global**: `Ctrl+Shift+V` vía `RegisterHotKey`; si está ocupado se
+  reintenta ~5 min y luego degrada (popup por `rclip.exe` o bandeja).
+- **Autopaste**: `SendInput` (Ctrl+V; Ctrl+Shift+V en terminales como
+  Windows Terminal, cmd, PowerShell, WSL, etc.).
+- **Popup**: iced/winit always-on-top, posicionado junto al cursor;
+  `popup_origin()` usa `GetCursorPos`.
+- **Bandeja**: `Shell_NotifyIconW` con menú Abrir / Accesos rápidos / Salir.
+- **Datos**: `%LOCALAPPDATA%\rclip\` (SQLite + blobs + logs).
+- **Autostart**: clave `HKCU\...\Run` (la crea `install.ps1`; `-NoAutostart`
+  la omite). Sin dependencias externas ni instalador.
+
+Build en Windows: `cargo build --release --workspace` con toolchain MSVC
+(o `x86_64-pc-windows-gnu` + mingw); empaquetar con
+`packaging\package-windows.ps1`.
 
 ## Desarrollo
 
@@ -102,9 +151,11 @@ cargo clippy --workspace --all-targets
 cargo fmt --all
 ```
 
-Spec Kit: `specs/001-clipboard-mvp/` (spec, plan, tasks, contratos IPC) y
+Spec Kit: `specs/001-clipboard-mvp/` (spec, plan, tasks, contratos IPC),
 `specs/002-ui-redesign/` (rediseño visual: tokens, sidebar, preview,
-ventana ARGB transparente).
+ventana ARGB transparente), `specs/003-wayland-support/` (abstracción de
+plataforma + backends Wayland) y `specs/004-windows-support/` (backends
+Win32 + empaquetado portable).
 
 ## Arquitectura de `rclip-ui`
 

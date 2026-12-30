@@ -6,11 +6,7 @@ license.workspace = true
 
 [dependencies]
 rclip-core = { path = "../rclip-core" }
-arboard = "3.4"
-x11rb = { version = "0.13", features = ["xfixes", "xtest", "randr"] }
-global-hotkey = "0.6"
+rclip-platform = { path = "../rclip-platform" }
+interprocess = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tracing = "0.1"
-thiserror = "2"
-ksni = { version = "0.4", features = ["blocking"] }
-tokio = { version = "1.55.1", features = ["rt-multi-thread"] }

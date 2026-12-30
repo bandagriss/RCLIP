@@ -16,6 +16,8 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 thiserror = "2"
 dirs = "6"
+# IPC cross-platform: Unix socket (Linux) / named pipe (Windows) — spec 004
+interprocess = "2"
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }

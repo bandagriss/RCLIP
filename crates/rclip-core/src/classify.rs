@@ -60,6 +60,13 @@ fn looks_like_code(s: &str) -> bool {
         return false;
     }
 
+    // JSON: objeto/array con pares "clave": valor — una línea suelta no
+    // llega a la densidad de símbolos del bloque multi-línea.
+    let t = s.trim();
+    if (t.starts_with('{') || t.starts_with('[')) && t.contains(':') {
+        return true;
+    }
+
     // Shebang o declaración de lenguaje al inicio.
     let first = lines[0].trim_start();
     if first.starts_with("#!")
@@ -115,6 +122,17 @@ mod tests {
         assert_eq!(classify(rust), ContentKind::Code);
         let js = "function foo() {\n  const a = 1;\n  return a => a * 2;\n}";
         assert_eq!(classify(js), ContentKind::Code);
+    }
+
+    #[test]
+    fn json_is_code() {
+        assert_eq!(classify("{\"a\": 1}"), ContentKind::Code);
+        assert_eq!(
+            classify("{\n  \"name\": \"x\",\n  \"ok\": true\n}"),
+            ContentKind::Code
+        );
+        // Array JSON simple sin pares clave:valor → Text.
+        assert_eq!(classify("[1, 2, 3]"), ContentKind::Text);
     }
 
     #[test]

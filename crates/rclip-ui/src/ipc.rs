@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use rclip_core::ipc::{self, DaemonToUi, UiToDaemon};
-use rclip_core::storage::Paths;
 use iced::futures::channel::mpsc;
 use iced::futures::StreamExt;
+use interprocess::TryClone;
+use rclip_core::ipc::{self, DaemonToUi, IpcStream, UiToDaemon};
+use rclip_core::storage::Paths;
 use tracing::{debug, warn};
 
 /// Evento interno del cliente IPC hacia la UI.
@@ -39,14 +40,13 @@ pub fn run(tx: mpsc::UnboundedSender<IpcEvent>) {
             return;
         }
     };
-    let sock = paths.socket_path();
+    let sock = paths.ipc_endpoint();
 
     // Canal saliente UI→daemon; el writer thread lo drena sobre el stream vivo.
     let (out_tx, mut out_rx) = mpsc::unbounded::<UiToDaemon>();
     let _ = IPC_TX.set(out_tx);
 
-    let stream_slot: Arc<Mutex<Option<std::os::unix::net::UnixStream>>> =
-        Arc::new(Mutex::new(None));
+    let stream_slot: Arc<Mutex<Option<IpcStream>>> = Arc::new(Mutex::new(None));
 
     // Writer: mensajes UI→daemon sobre la conexión actual.
     {

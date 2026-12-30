@@ -39,9 +39,15 @@ impl Paths {
         let cache_dir = dirs::cache_dir()
             .ok_or(StorageError::NoCacheDir)?
             .join("rclip");
+        #[cfg(unix)]
         let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .ok_or(StorageError::NoRuntimeDir)?;
+        // Windows: el IPC es un named pipe (no necesita runtime dir);
+        // se guarda un dir local para sockets/locks auxiliares.
+        #[cfg(not(unix))]
+        let runtime_dir = data_dir.join("runtime");
+        std::fs::create_dir_all(&runtime_dir)?;
         Ok(Self {
             data_dir,
             cache_dir,
@@ -65,8 +71,21 @@ impl Paths {
         self.data_dir.join("logs")
     }
 
-    pub fn socket_path(&self) -> PathBuf {
-        self.runtime_dir.join("rclip.sock")
+    /// Endpoint IPC daemon↔UI: socket Unix en Linux, named pipe
+    /// `\\.\pipe\rclip` en Windows (spec 004).
+    pub fn ipc_endpoint(&self) -> PathBuf {
+        #[cfg(unix)]
+        {
+            self.runtime_dir.join("rclip.sock")
+        }
+        #[cfg(windows)]
+        {
+            PathBuf::from(r"\\.\pipe\rclip")
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.runtime_dir.join("rclip.sock")
+        }
     }
 }
 

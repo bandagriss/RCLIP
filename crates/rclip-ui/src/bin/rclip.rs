@@ -17,7 +17,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let sock = paths.socket_path();
+    let sock = paths.ipc_endpoint();
 
     // 1. Si no hay daemon, arrancarlo y esperar el socket.
     if ipc::connect(&sock).is_err() {

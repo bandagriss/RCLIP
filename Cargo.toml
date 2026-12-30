@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/rclip-core",
     "crates/rclip-daemon",
+    "crates/rclip-platform",
     "crates/rclip-ui",
 ]
 

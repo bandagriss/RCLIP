@@ -4,32 +4,25 @@ use std::time::Duration;
 
 use rclip_core::ipc::DaemonToUi;
 use rclip_core::models::ItemType;
+use rclip_platform::clipboard::ClipboardContent;
 use tracing::{debug, info, warn};
 
 use crate::state::DaemonState;
 
-const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// TTL de retención por pestaña (data-model.md / research.md).
-const RETENTION_LIMIT: usize = 500;
+const RETENTION_LIMIT: usize = 400;
 
-/// Monitor del portapapeles del sistema (arboard polling, research.md D4).
-/// Captura texto e imagen, dedup por hash, retención y broadcast a la UI.
+/// Monitor del portapapeles del sistema vía `ClipboardBackend`
+/// (X11 arboard / Wayland data-control — rclip-platform).
+/// Dedup por hash, retención y broadcast a la UI.
 pub fn run(state: Arc<DaemonState>) {
-    let mut clipboard = match arboard::Clipboard::new() {
-        Ok(c) => c,
-        Err(e) => {
-            warn!("clipboard unavailable, watcher disabled: {e}");
-            return;
-        }
-    };
     // Hash del último contenido visto para no reprocesar el mismo clip.
     let mut last_hash: Option<String> = None;
 
     loop {
-        // Archivos primero: copiar en un gestor de archivos expone
-        // file_list (text/uri-list), sin texto ni imagen asociados.
-        if let Ok(files) = clipboard.get().file_list() {
-            if !files.is_empty() {
+        let content = state.clipboard().lock().ok().and_then(|mut cb| cb.poll());
+        match content {
+            Some(ClipboardContent::Files(files)) => {
                 let joined = files
                     .iter()
                     .map(|p| p.to_string_lossy().into_owned())
@@ -40,37 +33,32 @@ pub fn run(state: Arc<DaemonState>) {
                     last_hash = Some(hash.clone());
                     capture_files(&state, &hash, files);
                 }
-                thread::sleep(POLL_INTERVAL);
-                continue;
             }
-        }
-        // Imagen primero (más costosa de consultar pero menos frecuente);
-        // si no hay imagen, intentar texto.
-        if let Ok(img) = clipboard.get_image() {
-            if img.width > 0 && img.height > 0 && !img.bytes.is_empty() {
-                let mut raw = Vec::with_capacity(img.bytes.len() + 8);
-                raw.extend_from_slice(&(img.width as u32).to_le_bytes());
-                raw.extend_from_slice(&(img.height as u32).to_le_bytes());
-                raw.extend_from_slice(&img.bytes);
+            Some(ClipboardContent::Image {
+                width,
+                height,
+                rgba,
+            }) => {
+                let mut raw = Vec::with_capacity(rgba.len() + 8);
+                raw.extend_from_slice(&width.to_le_bytes());
+                raw.extend_from_slice(&height.to_le_bytes());
+                raw.extend_from_slice(&rgba);
                 let hash = rclip_core::storage::sha256_hex(&raw);
                 if last_hash.as_deref() != Some(hash.as_str()) {
                     last_hash = Some(hash.clone());
-                    capture_image(&state, &hash, img);
+                    capture_image(&state, &hash, width, height, rgba);
                 }
-                thread::sleep(POLL_INTERVAL);
-                continue;
             }
-        }
-        if let Ok(text) = clipboard.get_text() {
-            if !text.trim().is_empty() {
+            Some(ClipboardContent::Text(text)) => {
                 let hash = rclip_core::storage::sha256_text(&text);
                 if last_hash.as_deref() != Some(hash.as_str()) {
                     last_hash = Some(hash.clone());
                     capture_text(&state, &hash, text);
                 }
             }
+            None => {}
         }
-        thread::sleep(POLL_INTERVAL);
+        thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -136,14 +124,12 @@ fn capture_text(state: &DaemonState, hash: &str, text: String) {
     }
 }
 
-fn capture_image(state: &DaemonState, hash: &str, img: arboard::ImageData<'static>) {
+fn capture_image(state: &DaemonState, hash: &str, w: u32, h: u32, rgba: Vec<u8>) {
     let tab_id = state.active_tab();
-    let w = img.width as u32;
-    let h = img.height as u32;
-    let byte_size = img.bytes.len() as u64;
+    let byte_size = rgba.len() as u64;
 
     // Codificar PNG en memoria y guardar blob en disco.
-    let png = match encode_png(&img) {
+    let png = match encode_png(w, h, &rgba) {
         Ok(p) => p,
         Err(e) => {
             warn!("png encode failed: {e}");
@@ -195,11 +181,10 @@ fn capture_image(state: &DaemonState, hash: &str, img: arboard::ImageData<'stati
     }
 }
 
-fn encode_png(img: &arboard::ImageData<'_>) -> Result<Vec<u8>, String> {
+fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     use image::{DynamicImage, ImageBuffer, Rgba};
     let buf: ImageBuffer<Rgba<u8>, Vec<u8>> =
-        ImageBuffer::from_raw(img.width as u32, img.height as u32, img.bytes.to_vec())
-            .ok_or("invalid image buffer dimensions")?;
+        ImageBuffer::from_raw(w, h, rgba.to_vec()).ok_or("invalid image buffer dimensions")?;
     let dyn_img = DynamicImage::ImageRgba8(buf);
     let mut out = std::io::Cursor::new(Vec::new());
     dyn_img
@@ -253,14 +238,21 @@ pub fn backfill_thumbnails(state: Arc<DaemonState>) {
     }
 }
 
-fn enforce_retention(state: &DaemonState, tab_id: i64) {
+pub(crate) fn enforce_retention(state: &DaemonState, tab_id: i64) {
     match state.db.enforce_retention(tab_id, RETENTION_LIMIT) {
-        Ok(obsolete_blobs) => {
+        Ok((deleted, obsolete_blobs)) => {
             for rel in obsolete_blobs {
                 let abs = state.paths.data_dir.join(&rel);
                 match std::fs::remove_file(&abs) {
                     Ok(()) => debug!("retention removed blob {rel}"),
                     Err(e) => warn!("retention blob remove failed {rel}: {e}"),
+                }
+            }
+            if deleted > 0 {
+                info!("retention: evicted {deleted} items from tab {tab_id}");
+                // La UI debe refrescar: los ítems expulsados ya no existen.
+                if let Ok(items) = crate::ipc_handler::snapshot(state, tab_id) {
+                    state.broadcast(&DaemonToUi::ItemsSnapshot { tab_id, items });
                 }
             }
         }

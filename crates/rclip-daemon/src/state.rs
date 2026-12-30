@@ -1,4 +1,4 @@
-use std::os::unix::net::UnixStream;
+use rclip_core::ipc::IpcStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,33 +10,46 @@ use rclip_core::models::TAB_GENERAL;
 use rclip_core::storage::Paths;
 use tracing::debug;
 
-use crate::autopaste::AutoPaste;
+use rclip_platform::clipboard::ClipboardBackend;
+use rclip_platform::input::InputInjector;
 
 /// Estado compartido del daemon: DB, rutas, pestaña activa de la UI,
-/// streams IPC de las UIs conectadas y autopaste X11.
+/// streams IPC de las UIs conectadas y backends de plataforma.
 pub struct DaemonState {
     pub db: Arc<Database>,
     pub paths: Paths,
     active_tab: AtomicI64,
-    ui_streams: Mutex<Vec<Arc<Mutex<UnixStream>>>>,
-    autopaste: Mutex<AutoPaste>,
+    ui_streams: Mutex<Vec<Arc<Mutex<IpcStream>>>>,
+    clipboard: Mutex<Box<dyn ClipboardBackend>>,
+    input: Mutex<Box<dyn InputInjector>>,
     ui_spawned: AtomicBool,
     /// Última solicitud de popup; una UI recién conectada la recibe si es
     /// reciente (cubre el caso daemon→spawn UI→ShowPopup).
     popup_at: Mutex<Option<Instant>>,
+    /// `true` mientras el daemon simula teclas de pegado: el hotkey global
+    /// debe ignorar (X11: desregistrar) el Ctrl+Shift+V sintético o
+    /// robaría la tecla que la terminal necesita para pegar.
+    pasting: Arc<AtomicBool>,
 }
 
 impl DaemonState {
-    pub fn new(db: Arc<Database>, paths: Paths) -> Self {
+    pub fn new(
+        db: Arc<Database>,
+        paths: Paths,
+        clipboard: Box<dyn ClipboardBackend>,
+        input: Box<dyn InputInjector>,
+    ) -> Self {
         let general = db.tab_id_by_name(TAB_GENERAL).ok().flatten().unwrap_or(0);
         Self {
             db,
             paths,
             active_tab: AtomicI64::new(general),
             ui_streams: Mutex::new(Vec::new()),
-            autopaste: Mutex::new(AutoPaste::new()),
+            clipboard: Mutex::new(clipboard),
+            input: Mutex::new(input),
             ui_spawned: AtomicBool::new(false),
             popup_at: Mutex::new(None),
+            pasting: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -48,8 +61,32 @@ impl DaemonState {
         self.active_tab.store(tab_id, Ordering::Relaxed);
     }
 
-    pub fn autopaste(&self) -> &Mutex<AutoPaste> {
-        &self.autopaste
+    /// Marca inicio/fin de la simulación de teclas de pegado. Mientras está
+    /// activo, el hotkey global ignora el atajo sintético (Ctrl+Shift+V en
+    /// terminales coincide con el hotkey de apertura).
+    pub fn begin_paste(&self) {
+        self.pasting.store(true, Ordering::Relaxed);
+    }
+
+    pub fn end_paste(&self) {
+        self.pasting.store(false, Ordering::Relaxed);
+    }
+
+    pub fn is_pasting(&self) -> bool {
+        self.pasting.load(Ordering::Relaxed)
+    }
+
+    /// Flag compartido con el backend de hotkey (suspend/re-arm del grab).
+    pub fn pasting_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.pasting)
+    }
+
+    pub fn clipboard(&self) -> &Mutex<Box<dyn ClipboardBackend>> {
+        &self.clipboard
+    }
+
+    pub fn input(&self) -> &Mutex<Box<dyn InputInjector>> {
+        &self.input
     }
 
     /// Emite un mensaje a todas las UIs conectadas. No bloquea si no hay
@@ -71,10 +108,7 @@ impl DaemonState {
     }
 
     /// Registra el stream de una UI conectada (tras handshake IPC).
-    pub fn register_ui_stream(
-        &self,
-        stream: UnixStream,
-    ) -> std::io::Result<Arc<Mutex<UnixStream>>> {
+    pub fn register_ui_stream(&self, stream: IpcStream) -> std::io::Result<Arc<Mutex<IpcStream>>> {
         let arc = Arc::new(Mutex::new(stream));
         let mut guard = self
             .ui_streams
@@ -87,7 +121,7 @@ impl DaemonState {
     /// Desregistra un stream UI al desconectarse. Si era la última, se
     /// rearma `ui_spawned` para que un futuro ShowPopup pueda relanzarla
     /// (supervisión FR-031).
-    pub fn unregister_ui_stream(&self, stream: &Arc<Mutex<UnixStream>>) {
+    pub fn unregister_ui_stream(&self, stream: &Arc<Mutex<IpcStream>>) {
         if let Ok(mut guard) = self.ui_streams.lock() {
             guard.retain(|s| !Arc::ptr_eq(s, stream));
             if guard.is_empty() {
@@ -99,10 +133,7 @@ impl DaemonState {
     /// Posición sugerida para el popup: monitor donde está el foco.
     /// La usa el replay de ShowPopup cuando una UI se conecta tarde.
     pub fn popup_origin(&self) -> Option<(i32, i32)> {
-        self.autopaste
-            .lock()
-            .ok()
-            .and_then(|mut ap| ap.popup_origin())
+        self.input.lock().ok().and_then(|mut ap| ap.popup_origin())
     }
 
     /// Atajo global detectado → pedir popup + registrar ventana origen.
@@ -111,9 +142,9 @@ impl DaemonState {
     /// launcher `rclip` se desconectan tras pedir el popup y no deben
     /// contarse como UI.
     pub fn request_popup(self: &Arc<Self>) {
-        // note_popup_open captura _NET_ACTIVE_WINDOW; popup_origin lo usa
-        // para elegir el monitor del foco (multi-monitor).
-        let pos = if let Ok(mut ap) = self.autopaste.lock() {
+        // note_popup_open captura la ventana origen (X11); popup_origin la
+        // usa para elegir el monitor del foco (multi-monitor).
+        let pos = if let Ok(mut ap) = self.input.lock() {
             ap.note_popup_open();
             ap.popup_origin()
         } else {

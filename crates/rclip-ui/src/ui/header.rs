@@ -8,6 +8,14 @@ use crate::ids::SEARCH_ID;
 use crate::message::Message;
 use crate::theme as t;
 
+/// Handle del logo creado una sola vez: `Handle::from_bytes` genera un id
+/// único por llamada y la vista se reconstruye en cada pulsación, lo que
+/// hacía parpadear el PNG al navegar (iced lo trataba como imagen nueva).
+static LOGO_HANDLE: std::sync::LazyLock<image::Handle> =
+    std::sync::LazyLock::new(|| {
+        image::Handle::from_bytes(&include_bytes!("../../assets/logo.png")[..])
+    });
+
 pub(crate) fn header(state: &App) -> Element<'_, Message> {
     let search = text_input::TextInput::new("Buscar…", state.query.as_str())
         .on_input(Message::SearchChanged)
@@ -37,9 +45,7 @@ pub(crate) fn header(state: &App) -> Element<'_, Message> {
 
     container(
         row![
-            Image::new(image::Handle::from_bytes(
-                &include_bytes!("../../assets/logo.png")[..],
-            ))
+            Image::new(LOGO_HANDLE.clone())
             .width(56)
             .height(56)
             .content_fit(iced::ContentFit::Contain),

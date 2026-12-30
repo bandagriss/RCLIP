@@ -1,19 +1,22 @@
-//! Icono de bandeja del sistema (StatusNotifierItem vía ksni/DBus).
-//!
-//! Menú: "Accesos rápidos" (muestra overlay de atajos en la UI) y "Salir"
-//! (broadcast `Quit` a las UIs y termina el daemon). Clic en el icono abre
-//! el popup, como el hotkey.
+//! Tray ksni/DBus portable (X11 y Wayland). Sustituye al módulo tray del
+//! daemon; las acciones llegan por callbacks `TrayActions`.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use rclip_core::ipc::DaemonToUi;
+use crate::tray::{TrayActions, TrayBackend};
 use tracing::{info, warn};
 
-use crate::state::DaemonState;
+/// Backend de bandeja vía StatusNotifierItem (DBus).
+pub struct KsniTray;
+
+impl KsniTray {
+    pub fn boxed() -> Box<dyn TrayBackend> {
+        Box::new(Self)
+    }
+}
 
 struct RclipTray {
-    state: Arc<DaemonState>,
+    actions: TrayActions,
 }
 
 impl ksni::Tray for RclipTray {
@@ -29,9 +32,9 @@ impl ksni::Tray for RclipTray {
     /// pixmaps sobre `icon_name` en la mayoría de bandejas.
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         [
-            (24u32, &include_bytes!("../assets/tray-24.png")[..]),
-            (48, &include_bytes!("../assets/tray-48.png")[..]),
-            (96, &include_bytes!("../assets/tray-96.png")[..]),
+            (24u32, &include_bytes!("../../assets/tray-24.png")[..]),
+            (48, &include_bytes!("../../assets/tray-48.png")[..]),
+            (96, &include_bytes!("../../assets/tray-96.png")[..]),
         ]
         .iter()
         .filter_map(|(_, png)| load_icon(png))
@@ -53,17 +56,20 @@ impl ksni::Tray for RclipTray {
 
     /// Clic en el icono → mostrar el popup (equivalente al hotkey).
     fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
-        self.state.request_popup();
+        (self.actions.on_activate)();
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::*;
+        let shortcuts = &self.actions.on_shortcuts;
+        let quit = &self.actions.on_quit;
         vec![
             StandardItem {
                 label: "Accesos rápidos".into(),
                 icon_name: "help-contents".into(),
-                activate: Box::new(|this: &mut Self, _| {
-                    this.state.broadcast(&DaemonToUi::ShowShortcuts);
+                activate: Box::new(move |this: &mut Self, _| {
+                    let _ = shortcuts;
+                    (this.actions.on_shortcuts)();
                 }),
                 ..Default::default()
             }
@@ -72,10 +78,11 @@ impl ksni::Tray for RclipTray {
             StandardItem {
                 label: "Salir".into(),
                 icon_name: "application-exit".into(),
-                activate: Box::new(|this: &mut Self, _| {
-                    // Las UIs reciben Quit y terminan; damos un respiro para
-                    // que el broadcast llegue antes de morir.
-                    this.state.broadcast(&DaemonToUi::Quit);
+                activate: Box::new(move |this: &mut Self, _| {
+                    let _ = quit;
+                    (this.actions.on_quit)();
+                    // Las UIs reciben Quit y terminan; damos un respiro
+                    // para que el broadcast llegue antes de morir.
                     std::thread::sleep(Duration::from_millis(150));
                     std::process::exit(0);
                 }),
@@ -102,16 +109,16 @@ fn load_icon(png: &[u8]) -> Option<ksni::Icon> {
     })
 }
 
-/// Arranca el servicio de bandeja en un hilo propio (API bloqueante de ksni).
-/// Si el DE no tiene watcher SNI, se registra el aviso y el daemon sigue
-/// funcionando sin icono.
-pub fn run(state: Arc<DaemonState>) {
-    std::thread::spawn(move || {
-        let tray = RclipTray { state };
-        match ksni::blocking::TrayMethods::spawn(tray) {
-            Ok(_handle) => info!("tray icon registered"),
-            Err(e) => warn!("tray unavailable (daemon keeps running): {e}"),
-        }
-        // El servicio corre hasta que el proceso muere.
-    });
+impl TrayBackend for KsniTray {
+    fn spawn(self: Box<Self>, actions: TrayActions) -> crate::Result<()> {
+        std::thread::spawn(move || {
+            let tray = RclipTray { actions };
+            match ksni::blocking::TrayMethods::spawn(tray) {
+                Ok(_handle) => info!("tray icon registered"),
+                Err(e) => warn!("tray unavailable (daemon keeps running): {e}"),
+            }
+            // El servicio corre hasta que el proceso muere.
+        });
+        Ok(())
+    }
 }

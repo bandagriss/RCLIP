@@ -1,3 +1,7 @@
+//! Inyección de input X11: XTest (Ctrl+V / Ctrl+Shift+V) + contexto de
+//! ventana activa vía EWMH (`_NET_ACTIVE_WINDOW`, `WM_CLASS`, RANDR).
+//! Extraído de `rclip-daemon/src/autopaste.rs` sin cambios de lógica.
+
 use std::collections::HashMap;
 
 use tracing::{debug, warn};
@@ -9,6 +13,9 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::xtest::ConnectionExt as XTestExt;
 use x11rb::rust_connection::RustConnection;
 use x11rb::{CURRENT_TIME, NONE};
+
+use crate::input::{InputInjector, PasteTarget};
+use crate::{PlatformError, Result};
 
 /// Terminales conocidas que usan Ctrl+Shift+V (WM_CLASS substring match).
 const TERMINAL_CLASSES: &[&str] = &[
@@ -60,25 +67,88 @@ const KEYSYM_CONTROL_L: u32 = 0xffe3;
 const KEYSYM_SHIFT_L: u32 = 0xffe1;
 const KEYSYM_V: u32 = 0x76;
 
-#[derive(Debug, thiserror::Error)]
-pub enum AutoPasteError {
-    #[error("x11 connect error: {0}")]
-    Connect(#[from] x11rb::errors::ConnectError),
-    #[error("x11 connection error: {0}")]
-    Conn(#[from] x11rb::errors::ConnectionError),
-    #[error("x11 reply error: {0}")]
-    Reply(#[from] x11rb::errors::ReplyError),
-    #[error("x11 protocol error: {0}")]
-    Protocol(#[from] x11rb::errors::ReplyOrIdError),
-    #[error("keysym not found in keymap")]
+#[derive(Debug)]
+enum X11Err {
+    Connect(x11rb::errors::ConnectError),
+    Conn(x11rb::errors::ConnectionError),
+    Reply(x11rb::errors::ReplyError),
+    Protocol(x11rb::errors::ReplyOrIdError),
     KeysymNotFound,
 }
 
-/// Rastreo de ventana activa + simulación de teclas XSendEvent (research.md D6).
-///
-/// Flujo: `note_popup_open()` al mostrar la UI (captura `_NET_ACTIVE_WINDOW`),
-/// `paste_now()` tras escribir el portapapeles (foco + teclas sintéticas).
-pub struct AutoPaste {
+impl std::fmt::Display for X11Err {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Connect(e) => write!(f, "x11 connect: {e}"),
+            Self::Conn(e) => write!(f, "x11 connection: {e}"),
+            Self::Reply(e) => write!(f, "x11 reply: {e}"),
+            Self::Protocol(e) => write!(f, "x11 protocol: {e}"),
+            Self::KeysymNotFound => write!(f, "keysym not found in keymap"),
+        }
+    }
+}
+
+impl From<x11rb::errors::ConnectError> for X11Err {
+    fn from(e: x11rb::errors::ConnectError) -> Self {
+        Self::Connect(e)
+    }
+}
+impl From<x11rb::errors::ConnectionError> for X11Err {
+    fn from(e: x11rb::errors::ConnectionError) -> Self {
+        Self::Conn(e)
+    }
+}
+impl From<x11rb::errors::ReplyError> for X11Err {
+    fn from(e: x11rb::errors::ReplyError) -> Self {
+        Self::Reply(e)
+    }
+}
+impl From<x11rb::errors::ReplyOrIdError> for X11Err {
+    fn from(e: x11rb::errors::ReplyOrIdError) -> Self {
+        Self::Protocol(e)
+    }
+}
+
+type X11Result<T> = std::result::Result<T, X11Err>;
+
+/// Backend X11 del `InputInjector` (antes `AutoPaste`).
+pub struct X11Input {
+    inner: AutoPaste,
+}
+
+impl X11Input {
+    pub fn boxed() -> Result<Box<dyn InputInjector>> {
+        Ok(Box::new(Self {
+            inner: AutoPaste::new(),
+        }))
+    }
+}
+
+impl InputInjector for X11Input {
+    fn note_popup_open(&mut self) {
+        self.inner.note_popup_open();
+    }
+    fn paste(&mut self) -> Result<()> {
+        self.inner
+            .paste_now()
+            .map_err(|e| PlatformError::new(e.to_string()))
+    }
+    fn popup_origin(&mut self) -> Option<(i32, i32)> {
+        self.inner.popup_origin()
+    }
+    fn target(&self) -> PasteTarget {
+        if self.inner.paste_as_text_path() {
+            PasteTarget::TextOnly
+        } else if self.inner.is_terminal() {
+            PasteTarget::Terminal
+        } else {
+            PasteTarget::Normal
+        }
+    }
+}
+
+/// Rastreo de ventana activa + simulación de teclas XTest.
+struct AutoPaste {
     conn: Option<RustConnection>,
     last_window: Option<u32>,
     last_wm_class: Option<String>,
@@ -95,7 +165,7 @@ impl AutoPaste {
         }
     }
 
-    fn ensure_conn(&mut self) -> Result<(), AutoPasteError> {
+    fn ensure_conn(&mut self) -> X11Result<()> {
         if self.conn.is_none() {
             let (conn, _screen) = RustConnection::connect(None)?;
             self.conn = Some(conn);
@@ -104,7 +174,7 @@ impl AutoPaste {
     }
 
     /// Llamado al abrir el popup: guarda ventana con foco y su WM_CLASS.
-    pub fn note_popup_open(&mut self) {
+    pub(crate) fn note_popup_open(&mut self) {
         if let Err(e) = self.capture_active_window() {
             warn!("autopaste: capture active window failed: {e}");
         }
@@ -117,11 +187,11 @@ impl AutoPaste {
             .unwrap_or(NONE)
     }
 
-    fn capture_active_window(&mut self) -> Result<(), AutoPasteError> {
+    fn capture_active_window(&mut self) -> X11Result<()> {
         self.ensure_conn()?;
         let conn = match self.conn.as_ref() {
             Some(c) => c,
-            None => return Err(AutoPasteError::KeysymNotFound),
+            None => return Err(X11Err::KeysymNotFound),
         };
         let root = self.root_window();
         if root == NONE {
@@ -160,12 +230,12 @@ impl AutoPaste {
         Ok(())
     }
 
-    pub fn is_terminal(&self) -> bool {
+    pub(crate) fn is_terminal(&self) -> bool {
         self.class_matches(TERMINAL_CLASSES)
     }
 
     /// La app destino no acepta imágenes → pegar la ruta del blob.
-    pub fn paste_as_text_path(&self) -> bool {
+    pub(crate) fn paste_as_text_path(&self) -> bool {
         self.class_matches(TEXT_ONLY_CLASSES)
     }
 
@@ -178,26 +248,23 @@ impl AutoPaste {
 
     /// Restaura foco a la ventana capturada y simula el pegado.
     /// En fallo parcial el portapapeles ya tiene el contenido (fallback manual).
-    pub fn paste_now(&mut self) -> Result<(), AutoPasteError> {
-        // 1. Keycodes desde el keymap actual (una vez).
+    pub(crate) fn paste_now(&mut self) -> X11Result<()> {
         self.ensure_keycodes()?;
         let (ctrl, shift, vkey) = match self.keycodes.as_ref() {
             Some(map) => {
                 let get = |k: u32| map.get(&k).copied();
                 match (get(KEYSYM_CONTROL_L), get(KEYSYM_SHIFT_L), get(KEYSYM_V)) {
                     (Some(c), Some(s), Some(v)) => (c, s, v),
-                    _ => return Err(AutoPasteError::KeysymNotFound),
+                    _ => return Err(X11Err::KeysymNotFound),
                 }
             }
-            None => return Err(AutoPasteError::KeysymNotFound),
+            None => return Err(X11Err::KeysymNotFound),
         };
 
-        // 2. Restaurar activación vía el WM (_NET_ACTIVE_WINDOW):
-        //    set_input_focus solo no basta bajo WMs EWMH (muffin/compiz).
         self.ensure_conn()?;
         let conn = match self.conn.as_ref() {
             Some(c) => c,
-            None => return Err(AutoPasteError::KeysymNotFound),
+            None => return Err(X11Err::KeysymNotFound),
         };
         if let Some(win) = self.last_window {
             self.activate_window(conn, win)?;
@@ -206,10 +273,9 @@ impl AutoPaste {
         // Respiro para que el WM active la ventana y el foco se asiente.
         std::thread::sleep(std::time::Duration::from_millis(80));
 
-        // 3. Secuencia XTest: Ctrl(+Shift)+V. Terminal → Ctrl+Shift+V.
-        //    XTest genera eventos de dispositivo reales (como hardware), así
-        //    que los aceptan todos los toolkits; XSendEvent es filtrado por
-        //    algunas apps (p. ej. LibreOffice).
+        // XTest genera eventos de dispositivo reales (como hardware), así
+        // que los aceptan todos los toolkits; XSendEvent es filtrado por
+        // algunas apps (p. ej. LibreOffice).
         let terminal = self.is_terminal();
         let root = self.root_window();
         let press = |detail: u8, ty: u8| {
@@ -231,7 +297,7 @@ impl AutoPaste {
     }
 
     /// Pide al WM (EWMH) que active `win` mediante `_NET_ACTIVE_WINDOW`.
-    fn activate_window(&self, conn: &RustConnection, win: u32) -> Result<(), AutoPasteError> {
+    fn activate_window(&self, conn: &RustConnection, win: u32) -> X11Result<()> {
         let root = self.root_window();
         let atom = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW")?.reply()?;
         let ev = ClientMessageEvent {
@@ -260,7 +326,7 @@ impl AutoPaste {
     ///
     /// Multi-monitor: se usa RANDR `GetMonitors`; el punto de referencia es
     /// el centro de `last_window` (capturada en `note_popup_open`).
-    pub fn popup_origin(&mut self) -> Option<(i32, i32)> {
+    pub(crate) fn popup_origin(&mut self) -> Option<(i32, i32)> {
         self.ensure_conn().ok()?;
         let conn = self.conn.as_ref()?;
         let root = self.root_window();
@@ -303,14 +369,14 @@ impl AutoPaste {
     }
 
     /// Mapa keysym→keycode, construido una vez desde `get_keyboard_mapping`.
-    fn ensure_keycodes(&mut self) -> Result<(), AutoPasteError> {
+    fn ensure_keycodes(&mut self) -> X11Result<()> {
         if self.keycodes.is_some() {
             return Ok(());
         }
         self.ensure_conn()?;
         let conn = match self.conn.as_ref() {
             Some(c) => c,
-            None => return Err(AutoPasteError::KeysymNotFound),
+            None => return Err(X11Err::KeysymNotFound),
         };
         let setup = conn.setup();
         let min = setup.min_keycode;

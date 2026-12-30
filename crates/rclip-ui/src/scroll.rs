@@ -88,3 +88,17 @@ impl Operation<Message> for EnsureVisible {
         Outcome::Chain(op)
     }
 }
+
+/// Task que devuelve el scrollable al tope. Se usa al abrir el popup:
+/// `selected`/`query` se resetean en `show_popup` pero el offset del
+/// scrollable sobrevive entre aperturas (la ventana se oculta, no se
+/// destruye) y la lista reaparecía "abajo".
+pub(crate) fn scroll_to_top(list: Id) -> iced::Task<Message> {
+    iced::advanced::widget::operate(core_scroll_to(
+        list,
+        scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    ))
+}

@@ -4,12 +4,12 @@
 
 use std::time::{Duration, Instant};
 
-use rclip_core::ipc::{DaemonToUi, UiToDaemon};
 use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::widget::operation;
 use iced::{window, Subscription, Task};
+use rclip_core::ipc::{DaemonToUi, UiToDaemon};
 use tracing::info;
 
 use crate::app::{App, RowMenu, RowMenuAction};
@@ -225,7 +225,13 @@ fn on_daemon(state: &mut App, msg: DaemonToUi) -> Task<Message> {
             if state.active_tab != 0 && !item.tab_ids.contains(&state.active_tab) {
                 return Task::none();
             }
-            if !state.items.iter().any(|i| i.id == item.id) {
+            if let Some(existing) = state.items.iter_mut().find(|i| i.id == item.id) {
+                // Ítem ya conocido (p. ej. re-copia de uno antiguo): el
+                // daemon subió su updated_at → refrescar para que suba
+                // al tope del orden por recencia.
+                existing.updated_at = item.updated_at;
+                state.refresh_index();
+            } else {
                 state.items.insert(0, item);
                 state.refresh_index();
             }

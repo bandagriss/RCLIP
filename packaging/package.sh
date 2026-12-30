@@ -76,11 +76,15 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: RClip developers
 Depends: libc6 (>= 2.34), libfontconfig1, libvulkan1, libgl1, libxkbcommon0, libxkbcommon-x11-0
-Description: Gestor de portapapeles ultrarrápido para Linux (X11)
+Description: Gestor de portapapeles ultrarrápido para Linux (X11 y Wayland)
  RClip captura el portapapeles en segundo plano y muestra un historial
- buscable (fuzzy) al pulsar Ctrl+Alt+V o ejecutar \`rclip\`.
+ buscable (fuzzy) al pulsar el atajo global o ejecutar \`rclip\`.
  Soporta texto, imágenes (con thumbnails), notas y etiquetas,
  pestañas, favoritos y deshacer borrados.
+ .
+ En sesiones Wayland el autopaste necesita /dev/uinput accesible
+ (grupo input) o el paquete 'ydotool' + 'ydotoold'; sin ellos el
+ contenido queda en el portapapeles para pegado manual.
 EOF
 cat > "$DEB_STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh

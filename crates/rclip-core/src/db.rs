@@ -279,6 +279,22 @@ impl Database {
         self.get_item_conn(&conn, id)
     }
 
+    /// Marca el ítem como recién usado (`updated_at = now`): lo sube al
+    /// tope del historial ordenado por recencia. Se llama al pegar un
+    /// ítem — el watcher no siempre lo detecta porque el portapapeles
+    /// puede no haber cambiado desde la última copia (mismo hash).
+    pub fn touch_item(&self, id: i64) -> Result<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| DbError::InvalidInput("db lock poisoned".into()))?;
+        conn.execute(
+            "UPDATE items SET updated_at = ?1 WHERE id = ?2",
+            params![Self::now_ms(), id],
+        )?;
+        Ok(())
+    }
+
     /// Ítems de una pestaña ordenados por `updated_at` DESC, con sus tab_ids.
     pub fn items_by_tab(&self, tab_id: i64, limit: usize) -> Result<Vec<ClipboardItem>> {
         let conn = self
@@ -334,7 +350,10 @@ impl Database {
             }
             ItemType::Text => {
                 let text = item.text_content.clone().unwrap_or_default();
-                truncate_preview(&text, 3)
+                // 50 líneas: el panel de preview las muestra con scroll y
+                // el índice de búsqueda también indexa este contenido
+                // (antes solo 3 líneas → la búsqueda no veía el resto).
+                truncate_preview(&text, 50)
             }
         };
         let thumb_path = {
@@ -473,8 +492,9 @@ impl Database {
 
     /// Retención LRU por pestaña (FR-007): si la pestaña supera `limit` ítems,
     /// elimina los más antiguos (`updated_at` ASC) que NO sean favoritos ni pins.
-    /// Retorna rutas de blob de ítems borrados para limpieza de huérfanos.
-    pub fn enforce_retention(&self, tab_id: i64, limit: usize) -> Result<Vec<String>> {
+    /// Retorna (ítems eliminados, rutas de blob) para limpieza de huérfanos
+    /// y para notificar a la UI que el snapshot cambió.
+    pub fn enforce_retention(&self, tab_id: i64, limit: usize) -> Result<(usize, Vec<String>)> {
         let conn = self
             .conn
             .lock()
@@ -485,7 +505,7 @@ impl Database {
             |r| r.get(0),
         )?;
         if (count as usize) <= limit {
-            return Ok(Vec::new());
+            return Ok((0, Vec::new()));
         }
         let to_delete = (count as usize) - limit;
         let mut stmt = conn.prepare(
@@ -502,6 +522,7 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         let mut blobs = Vec::new();
+        let deleted = victims.len();
         for (id, blob) in victims {
             // Solo borrar la fila si el ítem no pertenece a OTRAS pestañas;
             // si está en varias, basta quitar el vínculo de esta pestaña.
@@ -522,7 +543,7 @@ impl Database {
                 blobs.push(b);
             }
         }
-        Ok(blobs)
+        Ok((deleted, blobs))
     }
 
     /// Elimina un ítem por completo (todas sus pertenencias). Retorna blob_path

@@ -2,11 +2,10 @@ use std::collections::HashMap;
 
 use tracing::{debug, warn};
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{
-    ClipOrdering, ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask, Rectangle,
-};
 use x11rb::protocol::randr;
-use x11rb::protocol::shape;
+use x11rb::protocol::xproto::{
+    ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask,
+};
 use x11rb::protocol::xtest::ConnectionExt as XTestExt;
 use x11rb::rust_connection::RustConnection;
 use x11rb::{CURRENT_TIME, NONE};
@@ -60,9 +59,6 @@ const TEXT_ONLY_CLASSES: &[&str] = &[
 const KEYSYM_CONTROL_L: u32 = 0xffe3;
 const KEYSYM_SHIFT_L: u32 = 0xffe1;
 const KEYSYM_V: u32 = 0x76;
-
-/// Radio del redondeo de la ventana CopyR en px (coincide con el panel UI).
-const UI_WINDOW_RADIUS: u16 = 18;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AutoPasteError {
@@ -235,11 +231,7 @@ impl AutoPaste {
     }
 
     /// Pide al WM (EWMH) que active `win` mediante `_NET_ACTIVE_WINDOW`.
-    fn activate_window(
-        &self,
-        conn: &RustConnection,
-        win: u32,
-    ) -> Result<(), AutoPasteError> {
+    fn activate_window(&self, conn: &RustConnection, win: u32) -> Result<(), AutoPasteError> {
         let root = self.root_window();
         let atom = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW")?.reply()?;
         let ev = ClientMessageEvent {
@@ -262,54 +254,6 @@ impl AutoPaste {
         Ok(())
     }
 
-    /// Localiza la ventana "CopyR" y le aplica una forma redondeada XFixes
-    /// (bounding) para que el fondo/wallpaper quede recortado como el panel.
-    /// Reintenta ~2 s porque la ventana puede tardar en mapearse tras
-    /// ShowPopup. Idempotente: se puede llamar en cada apertura.
-    pub fn round_ui_window(&mut self) {
-        for _ in 0..20 {
-            match self.round_ui_window_once() {
-                Ok(true) => {
-                    debug!("autopaste: rounded CopyR window shape");
-                    return;
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    warn!("autopaste: round window failed: {e}");
-                    return;
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    }
-
-    fn round_ui_window_once(&mut self) -> Result<bool, AutoPasteError> {
-        self.ensure_conn()?;
-        let conn = match self.conn.as_ref() {
-            Some(c) => c,
-            None => return Ok(false),
-        };
-        let Some(win) = find_named_window(conn, self.root_window(), b"CopyR")? else {
-            return Ok(false);
-        };
-        let geo = conn.get_geometry(win)?.reply()?;
-        // XShape (extensión legacy) en vez de XFixes: Xvfb tiene XFixes
-        // parcial y rechaza SetWindowShapeRegion con BadRequest.
-        let rects = rounded_window_rects(geo.width, geo.height, UI_WINDOW_RADIUS);
-        shape::rectangles(
-            conn,
-            shape::SO::SET,
-            shape::SK::BOUNDING,
-            ClipOrdering::UNSORTED,
-            win,
-            0,
-            0,
-            &rects,
-        )?
-        .check()?;
-        Ok(true)
-    }
-
     /// Posición (esquina sup-izq, coords globales X11 en px) para centrar el
     /// popup en el monitor que contiene la ventana con foco. `None` si no se
     /// puede determinar → la UI usa su centrado por defecto.
@@ -323,10 +267,7 @@ impl AutoPaste {
         if root == NONE {
             return None;
         }
-        let mons = randr::get_monitors(conn, root, true)
-            .ok()?
-            .reply()
-            .ok()?;
+        let mons = randr::get_monitors(conn, root, true).ok()?.reply().ok()?;
         // Centro de la ventana activa en coords globales (translate al root
         // por si es una ventana hija, p.ej. dentro de LibreOffice).
         let point = self.last_window.and_then(|win| {
@@ -353,8 +294,8 @@ impl AutoPaste {
                 .or_else(|| mons.monitors.first()),
         }?;
         // Popup de copyr-ui: WINDOW_W×WINDOW_H (lógicos ≈ px con scale 1).
-        const POPUP_W: i32 = 680;
-        const POPUP_H: i32 = 520;
+        const POPUP_W: i32 = 780;
+        const POPUP_H: i32 = 600;
         Some((
             m.x as i32 + (m.width as i32 - POPUP_W) / 2,
             m.y as i32 + (m.height as i32 - POPUP_H) / 2,
@@ -391,76 +332,3 @@ impl AutoPaste {
     }
 }
 
-/// Busca entre los clientes EWMH (`_NET_CLIENT_LIST`) la ventana cuyo
-/// `_NET_WM_NAME`/`WM_NAME` coincide con `name`.
-fn find_named_window(
-    conn: &RustConnection,
-    root: u32,
-    name: &[u8],
-) -> Result<Option<u32>, AutoPasteError> {
-    if root == NONE {
-        return Ok(None);
-    }
-    let list_atom = conn.intern_atom(false, b"_NET_CLIENT_LIST")?.reply()?;
-    let prop = conn
-        .get_property(false, root, list_atom.atom, 0u32, 0, 4096)?
-        .reply()?;
-    let net_name = conn.intern_atom(false, b"_NET_WM_NAME")?.reply()?;
-    let wm_name = conn.intern_atom(false, b"WM_NAME")?.reply()?;
-    for chunk in prop.value.chunks_exact(4) {
-        let win = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-        for atom in [net_name.atom, wm_name.atom] {
-            let p = conn
-                .get_property(false, win, atom, 0u32, 0, 256)?
-                .reply()?;
-            let s = String::from_utf8_lossy(&p.value);
-            if s.trim_end_matches('\0').as_bytes() == name {
-                return Ok(Some(win));
-            }
-        }
-    }
-    Ok(None)
-}
-
-/// Rectángulos que aproximan un rectángulo `w`×`h` con esquinas de radio
-/// `r`. XFixes solo admite regiones de rectángulos: se usa una cruz
-/// central más una fila de 1 px por cada fila del bloque de esquina.
-fn rounded_window_rects(w: u16, h: u16, r: u16) -> Vec<Rectangle> {
-    let (w, h) = (w as i32, h as i32);
-    let r = (r as i32).min(w / 2).min(h / 2);
-    let mut rects = Vec::with_capacity(4 * r as usize + 2);
-    let rect = |x: i32, y: i32, ww: i32, hh: i32| Rectangle {
-        x: x as i16,
-        y: y as i16,
-        width: ww.max(0) as u16,
-        height: hh.max(0) as u16,
-    };
-    if r <= 0 {
-        rects.push(rect(0, 0, w, h));
-        return rects;
-    }
-    // Cruz central: cubre todo menos los bloques de esquina r×r.
-    rects.push(rect(r, 0, w - 2 * r, h));
-    rects.push(rect(0, r, w, h - 2 * r));
-    for dy in 0..r {
-        // Esquinas superiores (bloque y ∈ [0, r)) e inferiores (y ∈ [h-r, h)).
-        // `dc` = distancia vertical de la fila al centro del círculo de la
-        // esquina: en las superiores crece al bajar; en las inferiores al revés.
-        for top in [true, false] {
-            let dc = if top {
-                r as f32 - dy as f32 - 0.5
-            } else {
-                dy as f32 + 0.5
-            };
-            // Semicuerda del círculo de radio r centrado en la esquina.
-            let half = ((r * r) as f32 - dc * dc).max(0.0).sqrt();
-            let kept = half.ceil() as i32;
-            let y = if top { dy } else { h - r + dy };
-            // Izquierda: se conserva la franja [r-kept, r) del bloque.
-            rects.push(rect(r - kept, y, kept, 1));
-            // Derecha: espejo, se conserva [w-r, w-r+kept).
-            rects.push(rect(w - r, y, kept, 1));
-        }
-    }
-    rects
-}

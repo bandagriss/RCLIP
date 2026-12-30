@@ -240,9 +240,9 @@ pub fn backfill_thumbnails(state: Arc<DaemonState>) {
             let Some(rel) = item.blob_path.clone() else {
                 continue;
             };
-            match copyr_core::storage::read_blob(&state.paths, &rel)
-                .and_then(|b| copyr_core::storage::ensure_thumbnail(&state.paths, &hash, &b).map(|_| ()))
-            {
+            match copyr_core::storage::read_blob(&state.paths, &rel).and_then(|b| {
+                copyr_core::storage::ensure_thumbnail(&state.paths, &hash, &b).map(|_| ())
+            }) {
                 Ok(()) => generated += 1,
                 Err(e) => debug!("backfill thumb failed for item {}: {e}", item.id),
             }

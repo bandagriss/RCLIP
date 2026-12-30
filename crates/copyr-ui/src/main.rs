@@ -1,27 +1,27 @@
 mod ipc;
+mod theme;
+mod ui;
 
 use std::time::{Duration, Instant};
 
 use copyr_core::ipc::{DaemonToUi, UiToDaemon};
-use copyr_core::models::{ItemSummary, ItemType, Tab, UNDO_DELETE_MS};
+use copyr_core::models::{ItemSummary, Tab, UNDO_DELETE_MS};
 use copyr_core::search::SearchIndex;
 use copyr_core::storage::Paths;
-use iced::futures::StreamExt;
-use iced::keyboard::key::Named;
-use iced::keyboard::{self, Key, Modifiers};
 use iced::advanced::widget::operation::scrollable::scroll_to as core_scroll_to;
 use iced::advanced::widget::operation::{Outcome, Scrollable as ScrollableState};
 use iced::advanced::widget::Operation;
+use iced::futures::StreamExt;
+use iced::keyboard::key::Named;
+use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::operation;
-use iced::widget::{
-    button, column, container, mouse_area, row, scrollable, text, text_input, Id, Space,
-};
-use iced::{window, Element, Point, Rectangle, Subscription, Task, Theme, Vector};
+use iced::widget::{button, column, container, mouse_area, row, scrollable, text, text_input, Id, Space};
+use iced::{window, Element, Length, Point, Rectangle, Subscription, Task, Theme, Vector};
 use ipc::IpcEvent;
 use tracing::info;
 
-const WINDOW_W: f32 = 680.0;
-const WINDOW_H: f32 = 520.0;
+const WINDOW_W: f32 = theme::WINDOW_W;
+const WINDOW_H: f32 = theme::WINDOW_H;
 const SEARCH_ID: &str = "copyr-search";
 const LIST_SCROLL_ID: &str = "copyr-items-scroll";
 
@@ -119,6 +119,39 @@ impl Operation<Message> for EnsureVisible {
     }
 }
 
+/// Filtro de categoría del rediseño (specs/002-ui-redesign).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Category {
+    #[default]
+    All,
+    Text,
+    Image,
+    Files,
+    Code,
+    Url,
+}
+
+/// Sección del sidebar: Recientes / Favoritos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NavSection {
+    #[default]
+    Recents,
+    Favorites,
+}
+
+/// Acción del menú contextual ⋯.
+#[derive(Debug, Clone, Copy)]
+pub enum RowMenuAction {
+    Paste,
+    Favorite,
+    Edit,
+    Delete,
+}
+
+pub struct RowMenu {
+    pub item_id: i64,
+}
+
 #[derive(Default)]
 struct App {
     window_id: Option<window::Id>,
@@ -128,10 +161,20 @@ struct App {
 
     tabs: Vec<Tab>,
     active_tab: i64,
+    /// Filtro de categoría activo.
+    category: Category,
+    /// Sección del sidebar.
+    section: NavSection,
+    /// Resultados de búsqueda sin filtrar por categoría.
+    base_order: Vec<usize>,
+    /// Menú contextual ⋯ abierto.
+    row_menu: Option<RowMenu>,
+    /// Última pestaña no-Favoritos (para volver desde la sección Favoritos).
+    home_tab: i64,
     items: Vec<ItemSummary>,
     index: Option<SearchIndex>,
     query: String,
-    /// Índices en `items` ordenados por búsqueda/recencia.
+    /// Índices en `items` ordenados por búsqueda/recencia (ya filtrados).
     order: Vec<usize>,
     selected: usize,
     /// La ventana llegó a tener foco de SO (para distinguir un Unfocused
@@ -187,6 +230,14 @@ enum Message {
     TabSelected(i64),
 
     UndoDelete,
+
+    /// Sidebar: índice en `ui::SECTIONS`.
+    NavSection(usize),
+    /// Barra de categorías / sidebar: índice en `ui::CATEGORIES`.
+    NavCategory(usize),
+    RowMenuOpen(i64),
+    RowMenuAct(RowMenuAction),
+    RowMenuClose,
 }
 
 // ---------- Lógica ----------
@@ -210,7 +261,18 @@ impl App {
         if let Some(pid) = pending {
             order.retain(|&i| self.items[i].id != pid);
         }
-        self.order = order;
+        self.base_order = order;
+        self.apply_category_filter();
+    }
+
+    /// Aplica `category` sobre `base_order` → `order` (spec FR-003/006).
+    fn apply_category_filter(&mut self) {
+        self.order = self
+            .base_order
+            .iter()
+            .copied()
+            .filter(|&i| ui::category_matches(&self.items[i], self.category))
+            .collect();
         if self.selected >= self.order.len() {
             self.selected = self.order.len().saturating_sub(1);
         }
@@ -244,9 +306,7 @@ impl App {
     /// foco). Sin posición o sin window_id → no-op.
     fn move_task(&self) -> Task<Message> {
         match (self.window_id, self.popup_pos) {
-            (Some(id), Some((x, y))) => {
-                window::move_to(id, Point::new(x as f32, y as f32))
-            }
+            (Some(id), Some((x, y))) => window::move_to(id, Point::new(x as f32, y as f32)),
             _ => Task::none(),
         }
     }
@@ -261,6 +321,12 @@ impl App {
         self.editor = None;
         self.picker = None;
         self.confirm_delete = None;
+        // Estado transitorio de la vista: cada apertura empieza limpia
+        // (filtro "Todo", sin menú/modal). La pestaña activa NO se toca:
+        // persiste vía daemon y es lo que el usuario espera conservar.
+        self.category = Category::All;
+        self.row_menu = None;
+        self.new_tab_input = None;
         self.rebuild_order();
         let mode_task = self.set_window_mode(true);
         let focus_task = self
@@ -310,18 +376,24 @@ impl App {
         // ↑/↓ o Ctrl+J/K/N/P recorre la lista rápido. El resto de teclas
         // (Enter, Delete, acciones) ignora repeats para evitar efectos
         // accidentales.
-        let is_nav = matches!(
-            key,
-            Key::Named(Named::ArrowUp | Named::ArrowDown)
-        ) || (ctrl
-            && matches!(key, Key::Character(c) if matches!(
-                c.as_str().to_ascii_lowercase().as_str(),
-                "j" | "k" | "n" | "p"
-            )));
+        let is_nav = matches!(key, Key::Named(Named::ArrowUp | Named::ArrowDown))
+            || (ctrl
+                && matches!(key, Key::Character(c) if matches!(
+                    c.as_str().to_ascii_lowercase().as_str(),
+                    "j" | "k" | "n" | "p"
+                )));
         if *repeat && !is_nav {
             return Task::none();
         }
         let shift = modifiers.contains(Modifiers::SHIFT);
+
+        // Menú contextual abierto: Esc lo cierra antes que nada (FR-010).
+        if self.row_menu.is_some() {
+            if matches!(key, Key::Named(Named::Escape)) {
+                self.row_menu = None;
+            }
+            return Task::none();
+        }
 
         // Modales primero: capturan casi todas las teclas.
         if self.editor.is_some() {
@@ -395,6 +467,43 @@ impl App {
             list_bounds: None,
             scroll_y: 0.0,
         })
+    }
+
+    /// Sidebar: cambia entre Recientes (pestaña recordada) y Favoritos
+    /// (pestaña del sistema "Favoritos").
+    fn nav_section(&mut self, sec: NavSection) -> Task<Message> {
+        if self.section == sec {
+            return Task::none();
+        }
+        self.section = sec;
+        match sec {
+            NavSection::Recents => {
+                let tab = self.home_tab;
+                if tab != self.active_tab {
+                    self.active_tab = tab;
+                    ipc::send(UiToDaemon::SetActiveTab { tab_id: tab });
+                    ipc::send(UiToDaemon::GetItems { tab_id: tab });
+                }
+            }
+            NavSection::Favorites => {
+                if self.active_tab != 0 {
+                    self.home_tab = self.active_tab;
+                }
+                // Buscar la pestaña "Favoritos"; si no existe aún, pedir
+                // tabs (el daemon la crea perezosamente).
+                if let Some(t) = self.tabs.iter().find(|t| t.name == "Favoritos") {
+                    let tab = t.id;
+                    self.active_tab = tab;
+                    ipc::send(UiToDaemon::SetActiveTab { tab_id: tab });
+                    ipc::send(UiToDaemon::GetItems { tab_id: tab });
+                } else {
+                    ipc::send(UiToDaemon::GetTabs);
+                }
+            }
+        }
+        self.selected = 0;
+        self.rebuild_order();
+        Task::none()
     }
 
     fn cycle_tab(&mut self, delta: isize) -> Task<Message> {
@@ -546,7 +655,6 @@ impl App {
                         item_id,
                         tab_id: tid,
                     });
-                    self.status = "ítem asignado a pestaña".into();
                 }
                 Task::batch([operation::focus(SEARCH_ID)])
             }
@@ -587,26 +695,43 @@ fn main() -> iced::Result {
         .and_then(|p| copyr_core::logging::init_logging(&p.logs_dir(), "info").ok());
     let bg_path = prepare_background();
     iced::application(
-        move || (
-            App {
-                bg_path: bg_path.clone(),
-                ..Default::default()
-            },
-            window::latest().map(Message::WindowReady),
-        ),
+        move || {
+            (
+                App {
+                    bg_path: bg_path.clone(),
+                    ..Default::default()
+                },
+                window::latest().map(Message::WindowReady),
+            )
+        },
         update,
         view,
     )
     .title(|_state: &App| "CopyR".to_string())
+    // Carga de fuentes empaquetadas (Inter UI + JetBrains Mono).
+    .font(include_bytes!("../assets/fonts/Inter-Regular.ttf"))
+    .font(include_bytes!("../assets/fonts/Inter-Medium.ttf"))
+    .font(include_bytes!("../assets/fonts/Inter-SemiBold.ttf"))
+    .font(include_bytes!("../assets/fonts/Inter-Bold.ttf"))
+    .font(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"))
+    .font(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"))
     // Tema oscuro fijo: la UI usa fondos oscuros propios; con el tema
     // claro por defecto el texto salía negro sobre fondo oscuro.
-    .theme(|_state: &App| Theme::Dark)
+    // `background` transparente: la ventana es ARGB y el clear del
+    // renderer usa este color — si fuera opaco, las esquinas
+    // redondeadas se verían del color del tema en vez de transparentes.
+    .theme(|_state: &App| {
+        let mut palette = iced::theme::Palette::DARK;
+        palette.background = iced::Color::TRANSPARENT;
+        iced::Theme::custom("copyr", palette)
+    })
     .subscription(subscription)
     .window(window::Settings {
         size: iced::Size::new(WINDOW_W, WINDOW_H),
         position: window::Position::Centered,
         visible: false,
         decorations: false,
+        transparent: true,
         resizable: false,
         level: window::Level::AlwaysOnTop,
         exit_on_close_request: false,
@@ -766,6 +891,53 @@ fn update(state: &mut App, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::UndoDelete => state.undo_delete(),
+        Message::NavSection(i) => {
+            let sec = ui::SECTIONS.get(i).map(|s| s.1).unwrap_or_default();
+            state.nav_section(sec)
+        }
+        Message::NavCategory(i) => {
+            if let Some((_, cat)) = ui::CATEGORIES.get(i) {
+                state.category = *cat;
+                state.apply_category_filter();
+                state.ensure_selected_visible()
+            } else {
+                Task::none()
+            }
+        }
+        Message::RowMenuOpen(id) => {
+            state.row_menu = Some(RowMenu { item_id: id });
+            Task::none()
+        }
+        Message::RowMenuClose => {
+            state.row_menu = None;
+            Task::none()
+        }
+        Message::RowMenuAct(action) => {
+            let item_id = state.row_menu.take().map(|m| m.item_id);
+            let Some(id) = item_id else {
+                return Task::none();
+            };
+            match action {
+                RowMenuAction::Paste => {
+                    ipc::send(UiToDaemon::PasteItem { item_id: id });
+                    state.hide_popup()
+                }
+                RowMenuAction::Favorite => {
+                    ipc::send(UiToDaemon::ToggleFavorite { item_id: id });
+                    Task::none()
+                }
+                RowMenuAction::Edit => {
+                    if let Some(pos) = state.order.iter().position(|&i| state.items[i].id == id) {
+                        state.selected = pos;
+                    }
+                    state.open_editor()
+                }
+                RowMenuAction::Delete => {
+                    state.confirm_delete = Some(id);
+                    Task::none()
+                }
+            }
+        }
     }
 }
 
@@ -850,70 +1022,40 @@ fn subscription(state: &App) -> Subscription<Message> {
 // ---------- Vista ----------
 
 fn view(state: &App) -> Element<'_, Message> {
-    // Pestañas tipo navegador: la activa destaca con fondo claro y texto
-    // blanco; las inactivas son translúcidas y apagadas.
+    // Layout del rediseño: header → categories → sidebar+lista → preview.
     let body = column![
-        search_bar(state),
-        column![tab_bar(state), items_view(state)].spacing(0).height(iced::Length::Fill),
+        ui::header(state),
+        ui::tab_bar(state),
+        row![
+            Space::new().width(theme::S12),
+            ui::sidebar(state),
+            Space::new().width(theme::S8),
+            ui::items_view(state),
+            Space::new().width(theme::S12),
+        ]
+        .height(Length::Fill),
+        ui::preview_panel(state),
         footer(state),
     ]
-    .spacing(6)
-    .padding(10);
+    .spacing(0);
 
-    // Fondo estilo rofi: imagen difuminada a pantalla completa + velo
-    // oscuro; el contenido va encima con fondo semitransparente.
-    let bg_layer: Element<'_, Message> = match &state.bg_path {
-        Some(p) => iced::widget::image::Image::new(iced::widget::image::Handle::from_path(
-            p.as_str(),
-        ))
-        .width(iced::Length::Fill)
-        .height(iced::Length::Fill)
-        .content_fit(iced::ContentFit::Cover)
-        .into(),
-        None => Space::new()
-            .width(iced::Length::Fill)
-            .height(iced::Length::Fill)
-            .into(),
-    };
-    let scrim: Element<'_, Message> = container(Space::new())
-        .width(iced::Length::Fill)
-        .height(iced::Length::Fill)
-        .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(iced::Color::from_rgba(
-                0.0, 0.0, 0.0, 0.15,
-            ))),
-            ..Default::default()
-        })
-        .into();
+    // Fondo sólido (sin alpha real en X11 — decisión de clarify).
     let content: Element<'_, Message> = container(body)
-        .width(iced::Length::Fill)
-        .height(iced::Length::Fill)
-        .style(|_theme| container::Style {
-            background: Some(iced::Background::Color(iced::Color::from_rgba(
-                0.09, 0.09, 0.11, 0.38,
-            ))),
-            // Esquinas suaves y visibles: el wallpaper asoma en las
-            // esquinas y el borde claro delinea el contorno redondeado
-            // (con opacidad suficiente para notarse sobre fondos oscuros).
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_theme| container::Style {
+            background: Some(iced::Background::Color(theme::BG)),
             border: iced::Border {
-                color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.38),
-                width: 1.0,
-                radius: 18.0.into(),
+                color: theme::BORDER,
+                width: theme::BORDER_W,
+                radius: theme::RADIUS_LG.into(),
             },
             ..Default::default()
         })
         .into();
+    let _ = &state.bg_path;
 
-    let base: Element<'_, Message> = if state.bg_path.is_some() {
-        iced::widget::Stack::with_children(vec![bg_layer, scrim, content])
-            .width(iced::Length::Fill)
-            .height(iced::Length::Fill)
-            .into()
-    } else {
-        content
-    };
-
-    let mut children: Vec<Element<'_, Message>> = vec![base];
+    let mut children: Vec<Element<'_, Message>> = vec![content];
     if let Some(ed) = &state.editor {
         children.push(editor_overlay(ed));
     }
@@ -923,228 +1065,18 @@ fn view(state: &App) -> Element<'_, Message> {
     if let Some(name) = &state.new_tab_input {
         children.push(new_tab_overlay(name));
     }
+    if let Some(menu) = ui::context_menu(state) {
+        children.push(menu);
+    }
 
     if children.len() == 1 {
         children.remove(0)
     } else {
         iced::widget::Stack::with_children(children)
-            .width(iced::Length::Fill)
-            .height(iced::Length::Fill)
+            .width(Length::Fill)
+            .height(Length::Fill)
             .into()
     }
-}
-
-fn search_bar(state: &App) -> Element<'_, Message> {
-    text_input::TextInput::new("Buscar… (@img, #tag)", state.query.as_str())
-        .on_input(Message::SearchChanged)
-        .on_submit(Message::Activate)
-        .padding(10)
-        .size(18.0)
-        .id(SEARCH_ID)
-        // Sin fondo: el input se funde con el wallpaper; solo un borde
-        // redondeado sutil lo delimits.
-        .style(|theme: &Theme, _status| {
-            let p = theme.extended_palette();
-            text_input::Style {
-                background: iced::Background::Color(iced::Color::TRANSPARENT),
-                border: iced::Border {
-                    radius: 8.0.into(),
-                    width: 1.0,
-                    color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.14),
-                },
-                icon: p.background.weak.text,
-                placeholder: p.secondary.base.color,
-                value: p.background.base.text,
-                selection: p.primary.weak.color,
-            }
-        })
-        .into()
-}
-
-/// Esquinas superiores redondeadas, inferiores rectas: silueta de pestaña
-/// de navegador que se apoya sobre el contenido.
-fn tab_shape() -> iced::border::Radius {
-    iced::border::Radius {
-        top_left: 9.0,
-        top_right: 9.0,
-        bottom_right: 0.0,
-        bottom_left: 0.0,
-    }
-}
-
-fn tab_style(active: bool) -> button::Style {
-    let (bg, text_color) = if active {
-        (
-            iced::Color::from_rgba(0.16, 0.16, 0.20, 0.95),
-            iced::Color::from_rgb(1.0, 1.0, 1.0),
-        )
-    } else {
-        (
-            iced::Color::from_rgba(1.0, 1.0, 1.0, 0.07),
-            iced::Color::from_rgba(1.0, 1.0, 1.0, 0.55),
-        )
-    };
-    button::Style {
-        background: Some(iced::Background::Color(bg)),
-        text_color,
-        border: iced::Border {
-            color: iced::Color::TRANSPARENT,
-            radius: tab_shape(),
-            ..Default::default()
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
-    }
-}
-
-fn tab_bar(state: &App) -> Element<'_, Message> {
-    let mut tabs_row = row![].spacing(3).padding(iced::Padding {
-        top: 6.0,
-        right: 10.0,
-        bottom: 0.0,
-        left: 10.0,
-    });
-    for t in &state.tabs {
-        let active = t.id == state.active_tab;
-        let label = if t.is_system {
-            t.name.clone()
-        } else {
-            format!("{} ✕", t.name)
-        };
-        let text_color = tab_style(active).text_color;
-        let btn = button::Button::new(text(label).color(text_color))
-            .on_press(Message::TabSelected(t.id))
-            .padding([5u16, 12u16])
-            .style(move |_theme, _status| tab_style(active));
-        tabs_row = tabs_row.push(btn);
-    }
-    tabs_row = tabs_row.push(Space::new().width(4u32));
-    tabs_row = tabs_row.push(
-        button::Button::new(text("+").color(iced::Color::from_rgba(1.0, 1.0, 1.0, 0.7)))
-            .on_press(Message::OpenNewTab)
-            .padding([5u16, 10u16])
-            .style(|_theme, _status| button::Style {
-                background: Some(iced::Background::Color(iced::Color::from_rgba(
-                    1.0, 1.0, 1.0, 0.07,
-                ))),
-                text_color: iced::Color::from_rgba(1.0, 1.0, 1.0, 0.7),
-                border: iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    radius: iced::border::Radius::default(),
-                    ..Default::default()
-                },
-                shadow: iced::Shadow::default(),
-                snap: true,
-            }),
-    );
-    tabs_row.into()
-}
-
-fn items_view(state: &App) -> Element<'_, Message> {
-    if state.order.is_empty() {
-        return container(
-            text(if state.connected {
-                "Sin resultados"
-            } else {
-                "Conectando con el daemon…"
-            })
-            .size(14),
-        )
-        .padding(20)
-        .into();
-    }
-
-    let mut list = column![].spacing(2);
-    for (pos, &idx) in state.order.iter().enumerate() {
-        let item = &state.items[idx];
-        list = list.push(item_row(item, pos == state.selected, pos));
-    }
-    scrollable::Scrollable::new(list)
-        .id(LIST_SCROLL_ID)
-        .height(iced::Length::Fill)
-        .into()
-}
-
-fn item_row<'a>(item: &'a ItemSummary, selected: bool, pos: usize) -> Element<'a, Message> {
-    let preview = if item.note.is_empty() {
-        item.preview.clone()
-    } else {
-        format!("{}\n{}", item.note, item.preview)
-    };
-    let mut badges = String::new();
-    if !item.tags.is_empty() {
-        badges.push_str(&format!("#{}", item.tags.replace(',', " #")));
-    }
-
-    let left: Element<'a, Message> = if item.item_type == ItemType::Image {
-        match &item.thumb_path {
-            Some(p) => {
-                iced::widget::image::Image::new(iced::widget::image::Handle::from_path(p.as_str()))
-                    .width(48)
-                    .height(48)
-                    .content_fit(iced::ContentFit::Contain)
-                    .into()
-            }
-            None => container(
-                text(format!(
-                    "[img {}x{}]",
-                    item.img_width.unwrap_or(0),
-                    item.img_height.unwrap_or(0)
-                ))
-                .size(11),
-            )
-            .into(),
-        }
-    } else {
-        Space::new().width(0u32).into()
-    };
-
-    let mut lines = column![text(preview).size(13)].spacing(2);
-    let mut badge_row = row![].spacing(4).align_y(iced::Alignment::Center);
-    let mut has_badges = false;
-    if item.is_favorite {
-        badge_row = badge_row.push(icon_badge("star.svg", "★", 13));
-        has_badges = true;
-    }
-    if item.is_pinned {
-        badge_row = badge_row.push(icon_badge("pin.svg", "[pin]", 12));
-        has_badges = true;
-    }
-    if !badges.is_empty() {
-        badge_row = badge_row.push(text(badges).size(11));
-        has_badges = true;
-    }
-    if has_badges {
-        lines = lines.push(badge_row);
-    }
-
-    let content = row![left, lines]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-
-    let bg = if selected {
-        iced::Color::from_rgb(0.22, 0.32, 0.55)
-    } else {
-        iced::Color::TRANSPARENT
-    };
-
-    mouse_area(
-        container(content)
-            .id(format!("copyr-item-{}", item.id))
-            .padding(8)
-            .width(iced::Length::Fill)
-            .style(move |_theme| container::Style {
-                background: Some(iced::Background::Color(bg)),
-                border: iced::Border {
-                    color: iced::Color::TRANSPARENT,
-                    width: 0.0,
-                    radius: 6.0.into(),
-                },
-                ..Default::default()
-            }),
-    )
-    .on_press(Message::SelectAndActivate(pos))
-    .into()
 }
 
 /// Resuelve un asset SVG: `$COPYR_ASSETS_DIR`, XDG data dir, `./assets` o
@@ -1172,9 +1104,7 @@ fn prepare_background() -> Option<String> {
         "background.webp",
     ];
     let src = NAMES.iter().find_map(|n| asset_path(n))?;
-    let cache = dirs::cache_dir()?
-        .join("copyr")
-        .join("bg_blur.png");
+    let cache = dirs::cache_dir()?.join("copyr").join("bg_blur.png");
     if cache.is_file() {
         return Some(cache.to_string_lossy().into_owned());
     }
@@ -1188,11 +1118,7 @@ fn prepare_background() -> Option<String> {
     };
     let rgb = img.to_rgb8();
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
-    let mut px: Vec<[u8; 3]> = rgb
-        .as_raw()
-        .as_chunks::<3>()
-        .0
-        .to_vec();
+    let mut px: Vec<[u8; 3]> = rgb.as_raw().as_chunks::<3>().0.to_vec();
     // Difuminado ligero: la imagen debe seguir reconocible.
     fastblur::gaussian_blur(&mut px, w, h, 1.5);
 
@@ -1206,18 +1132,6 @@ fn prepare_background() -> Option<String> {
         .ok()?;
     Some(cache.to_string_lossy().into_owned())
 }
-
-/// Icono SVG de `assets/` con fallback de texto si el asset no está instalado.
-fn icon_badge(name: &'static str, fallback: &'static str, size: u32) -> Element<'static, Message> {
-    match asset_path(name) {
-        Some(p) => iced::widget::svg::Svg::new(iced::widget::svg::Handle::from_path(p))
-            .width(size)
-            .height(size)
-            .into(),
-        None => text(fallback).size(size as f32).into(),
-    }
-}
-
 fn footer(state: &App) -> Element<'_, Message> {
     let mut f = row![].spacing(8);
     if let Some(p) = &state.pending_delete {
@@ -1252,13 +1166,22 @@ fn dim_overlay() -> container::Style {
         background: Some(iced::Background::Color(iced::Color::from_rgba(
             0.0, 0.0, 0.0, 0.6,
         ))),
+        // Mismo radio que el fondo: sin esto el dim pintaría las
+        // esquinas transparentes de la ventana de oscuro.
+        border: iced::Border {
+            color: iced::Color::TRANSPARENT,
+            width: 0.0,
+            radius: theme::RADIUS_LG.into(),
+        },
         ..Default::default()
     }
 }
 
-fn panel_style(theme: &Theme) -> container::Style {
+fn panel_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(iced::Background::Color(theme.palette().background)),
+        // Color fijo: el tema de la app tiene `background` transparente
+        // (ventana ARGB) y los paneles modales necesitan fondo opaco.
+        background: Some(iced::Background::Color(crate::theme::SURFACE_2)),
         ..Default::default()
     }
 }

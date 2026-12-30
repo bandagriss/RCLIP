@@ -103,7 +103,9 @@ pub fn read_blob(paths: &Paths, rel_path: &str) -> Result<Vec<u8>> {
     Ok(std::fs::read(paths.data_dir.join(rel_path))?)
 }
 
-/// Genera (o recupera de caché) un thumbnail WebP 128x128 para una imagen.
+/// Genera (o recupera de caché) un thumbnail WebP para una imagen.
+/// Lado mayor 512px: suficiente para la preview grande y las filas
+/// de 32px lo reducen sin pérdida visible.
 /// Devuelve la ruta absoluta al `.webp` en `~/.cache/copyr/thumbs/`.
 pub fn ensure_thumbnail(paths: &Paths, hash: &str, image_bytes: &[u8]) -> Result<PathBuf> {
     let thumbs = paths.thumbs_dir();
@@ -113,7 +115,7 @@ pub fn ensure_thumbnail(paths: &Paths, hash: &str, image_bytes: &[u8]) -> Result
         return Ok(out);
     }
     let img = image::load_from_memory(image_bytes)?;
-    let thumb = img.thumbnail(128, 128);
+    let thumb = img.thumbnail(512, 512);
     thumb.save_with_format(&out, image::ImageFormat::WebP)?;
     Ok(out)
 }

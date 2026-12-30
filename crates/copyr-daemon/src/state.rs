@@ -130,15 +130,9 @@ impl DaemonState {
                 st.ensure_ui_process();
             }
         });
-        // Redondear la ventana CopyR (XFixes) para que el fondo también
-        // quede recortado. Reintenta internamente hasta ~2 s.
-        let st = Arc::clone(self);
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(250));
-            if let Ok(mut ap) = st.autopaste.lock() {
-                ap.round_ui_window();
-            }
-        });
+        // Redondeo de la ventana: lo hace la propia UI (ventana ARGB
+        // transparente + fondo con radio), ya no vía XShape — la máscara
+        // binaria de X11 producía esquinas dentadas sin anti-aliasing.
     }
 
     /// Devuelve Some(()) si hubo una solicitud de popup en los últimos
